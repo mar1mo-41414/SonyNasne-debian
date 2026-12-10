@@ -72,12 +72,16 @@ if [ "$WD_OK" != 1 ]; then log "ABORT: ウォッチドッグを止められな�
 log "watchdog stopped"
 
 # --- (c) 試行回数の上限(失敗を繰り返してフラッシュを痛めない・無限ループにしない) ---
+#     ここでは上限の確認だけを行い、数を増やすのはバックアップの検証が済んだあと(消去の直前)にする。
+#     バックアップの失敗で試行回数を消費しない。
 TRIES=$(cat "$STATE/tries" 2>/dev/null || echo 0)
+case "$TRIES" in
+    ''|*[!0-9]*) log "ABORT: $STATE/tries の内容が数値でない。SPIには触らない。確認のうえ $STATE/tries を消せば再試行できる"; exit 1 ;;
+esac
 if [ "$TRIES" -ge "$MAX_TRIES" ]; then
     log "ABORT: すでに $TRIES 回試行した(上限 $MAX_TRIES)。SPIには触らない。$STATE/tries を消せば再試行できる"
     exit 2
 fi
-echo $((TRIES + 1)) > "$STATE/tries"; $SYNC
 
 # --- (b) バックアップ(初回のみ。書き込みより前に必ず取る) ---
 if [ ! -f "$STATE/backup_ok" ]; then
@@ -107,7 +111,12 @@ if [ ! -f "$STATE/backup_ok" ]; then
     if ! ( cd "$STATE" && sha256sum spi_mtd0_backup.bin > spi_mtd0_backup.sha256 ); then
         log "ABORT: バックアップのSHA256作成に失敗"; exit 1
     fi
-    : > "$STATE/backup_ok"; $SYNC
+    if ! : > "$STATE/backup_ok"; then
+        log "ABORT: バックアップの完了印を書けない。SPIには触らない"; exit 1
+    fi
+    if ! $SYNC; then
+        log "ABORT: バックアップの同期(sync)に失敗。SPIには触らない"; exit 1
+    fi
     log "backup created"
 fi
 
@@ -130,6 +139,18 @@ if ! dd if="$STATE/spi_mtd0_backup.bin" of="$STATE/knl_A_check.bin" bs=65536 ski
 fi
 rm -f "$STATE/knl_A_check.bin"
 log "original SPI backup and restore KNL verified"
+
+# --- (c) 試行回数を記録する: 復旧用バックアップの検証が済んでから、消去の直前に 1 回分として数える。
+#     記録や同期に失敗したら、上限が効かなくなるので書き込まない ---
+if ! echo $((TRIES + 1)) > "$STATE/tries"; then
+    log "ABORT: 試行回数($STATE/tries)を記録できない。SPIには触らない"; exit 1
+fi
+if [ "$(cat "$STATE/tries" 2>/dev/null)" != "$((TRIES + 1))" ]; then
+    log "ABORT: 試行回数($STATE/tries)の記録を確認できない。SPIには触らない"; exit 1
+fi
+if ! $SYNC; then
+    log "ABORT: 試行回数の同期(sync)に失敗。SPIには触らない"; exit 1
+fi
 
 # --- 書き込み(消去→書き込み→読み戻し検証) ---
 log "flashing KNL ($KNL -> $MTD @ $KNL_OFF)"

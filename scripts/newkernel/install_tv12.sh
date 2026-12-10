@@ -16,10 +16,11 @@ scp -O "${O[@]}" "$KO" "root@$IP:/usr/local/lib/nasne/xcode4drv.ko" >/dev/null
 # 実行中のファイルは上書きできない(Text file busy)ので、いったん別名で送って mv で入れ替える
 scp -O "${O[@]}" $T/nasne-recpt1 $T/mcui2c $T/i2cx "root@$IP:/usr/local/sbin/" >/dev/null 2>&1 || {
   scp -O "${O[@]}" $T/nasne-recpt1 $T/mcui2c $T/i2cx "root@$IP:/tmp/" >/dev/null
-  ssh "${O[@]}" "root@$IP" 'for f in nasne-recpt1 mcui2c i2cx; do cp -f /tmp/$f /usr/local/sbin/$f.new && mv -f /usr/local/sbin/$f.new /usr/local/sbin/$f; done'
+  ssh "${O[@]}" "root@$IP" 'for f in nasne-recpt1 mcui2c i2cx; do cp -f /tmp/$f /usr/local/sbin/$f.new && mv -f /usr/local/sbin/$f.new /usr/local/sbin/$f || exit 1; done'
 }
 scp -O "${O[@]}" "$ROOT/scripts/newkernel/debian12/nasne-xcode4drv" "root@$IP:/etc/init.d/nasne-xcode4drv" >/dev/null
-ssh "${O[@]}" "root@$IP" 'chmod +x /etc/init.d/nasne-xcode4drv /usr/local/sbin/*; update-rc.d nasne-xcode4drv defaults 02 >/dev/null; ls /etc/rc2.d | grep xcode4drv'
+# update-rc.d の失敗を、古いリンクが残っているだけの成功に見せない(どの手順で失敗しても非 0 で止める)
+ssh "${O[@]}" "root@$IP" 'set -e; chmod +x /etc/init.d/nasne-xcode4drv /usr/local/sbin/*; update-rc.d nasne-xcode4drv defaults 02 >/dev/null; ls /etc/rc2.d | grep xcode4drv'
 if [ "${1:-}" = "--now" ]; then
-  ssh "${O[@]}" "root@$IP" '/etc/init.d/nasne-xcode4drv start; /etc/init.d/nasne-xcode4drv status; tail -3 /var/log/nasne-xcode4drv.log'
+  ssh "${O[@]}" "root@$IP" '/etc/init.d/nasne-xcode4drv start && /etc/init.d/nasne-xcode4drv status && tail -3 /var/log/nasne-xcode4drv.log'
 fi

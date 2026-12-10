@@ -13,15 +13,26 @@
 # 止まっていなければ止める。
 D=/sys/bus/i2c/devices/0-0010
 LOG=/var/log/nasne-mcu-wd.log
+
+fail() {
+    printf '%s\n' "$1" >> "$LOG"
+    printf 'nasne-mcu-wd: %s\n' "$1" >&2
+    exit 1
+}
+
 case "$1" in
   start)
-    echo "== $(date) start" >> $LOG
-    set -- $(cat $D/status 2>/dev/null)
-    if [ -z "$2" ]; then echo "MCU のステータスが読めない" >> $LOG; exit 0; fi
-    if [ $((0x$2 & 0x80)) -ne 0 ]; then
-        echo "ウォッチドッグは停止済み(status b1=$2)" >> $LOG
+    echo "== $(date) start" >> "$LOG"
+    read -r _first status_byte _rest 2>/dev/null < "$D/status" || fail "MCU のステータスが読めない"
+    case "$status_byte" in
+        [[:xdigit:]][[:xdigit:]]) ;;
+        *) fail "MCU のステータスの形式が不正" ;;
+    esac
+    if [ $((0x$status_byte & 0x80)) -ne 0 ]; then
+        echo "ウォッチドッグは停止済み(status b1=$status_byte)" >> "$LOG"
     else
-        echo "20 01" > $D/raw && echo "ウォッチドッグを止めた" >> $LOG
+        printf '20 01\n' > "$D/raw" || fail "ウォッチドッグの停止に失敗"
+        echo "ウォッチドッグを止めた" >> "$LOG"
     fi
     ;;
   stop|restart|force-reload|status) : ;;

@@ -18,11 +18,12 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dlm_crypto import NasneBlowfish  # noqa: E402
 
+HEADER_SIZE = 64
 CRC_OFF = 0x3C
 
 
 def header_of(seg: bytes) -> bytearray:
-    return bytearray(NasneBlowfish().chain_decrypt(seg[:64]))
+    return bytearray(NasneBlowfish().chain_decrypt(seg[:HEADER_SIZE]))
 
 
 def crc_of(hdr: bytes, body: bytes) -> int:
@@ -32,21 +33,49 @@ def crc_of(hdr: bytes, body: bytes) -> int:
 
 
 def split(data: bytes):
+    """全セグメントの長さ・CRCを検証してから、名前・生バイト列・ヘッダを返す。"""
+    if not data:
+        raise ValueError("パッケージが空です")
     pos, out = 0, []
     while pos < len(data):
-        h = header_of(data[pos:pos + 64])
+        remaining = len(data) - pos
+        if remaining < HEADER_SIZE:
+            raise ValueError(f"セグメントヘッダが短い (offset={pos:#x}, 残り={remaining}バイト)")
+        h = header_of(data[pos:pos + HEADER_SIZE])
         size = int.from_bytes(h[4:8], "big")
-        out.append((bytes(h[:4]).rstrip(b"\0").decode(), data[pos:pos + size], h))
+        if not HEADER_SIZE <= size <= remaining:
+            raise ValueError(f"セグメント長が範囲外 (offset={pos:#x}, size={size:#x}, 残り={remaining:#x})")
+        magic = bytes(h[:4]).rstrip(b"\0")
+        if not magic.isalnum():
+            raise ValueError(f"セグメント名が不正 (offset={pos:#x}, magic={magic!r})")
+        name = magic.decode("ascii")
+        if any(name == prev for prev, _, _ in out):
+            raise ValueError(f"セグメント名が重複 (offset={pos:#x}, name={name})")
+        seg = data[pos:pos + size]
+        stored = int.from_bytes(h[CRC_OFF:CRC_OFF + 4], "big")
+        if crc_of(h, seg[HEADER_SIZE:]) != stored:
+            raise ValueError(f"{name}: CRC32不一致 (offset={pos:#x})")
+        out.append((name, seg, h))
         pos += size
     return out
 
 
 def patch(seg: bytes, major=None) -> bytes:
+    """ヘッダ+8を書き換えてCRCを再計算する。元のCRCが合わないセグメントは、壊れた中身に正しいCRCを
+    付け直して正規に見せてしまうため扱わない。"""
+    if len(seg) < HEADER_SIZE:
+        raise ValueError(f"セグメントがヘッダ長より短い ({len(seg)}バイト)")
     h = header_of(seg)
     size = int.from_bytes(h[4:8], "big")
-    assert size == len(seg), f"セグメント長が合わない {size:#x} != {len(seg):#x}"
-    body = seg[64:]
+    if size != len(seg):
+        raise ValueError(f"セグメント長が合わない {size:#x} != {len(seg):#x}")
+    body = seg[HEADER_SIZE:]
+    stored = int.from_bytes(h[CRC_OFF:CRC_OFF + 4], "big")
+    if crc_of(h, body) != stored:
+        raise ValueError("元のセグメントのCRC32が一致しない(壊れている/別のファイル)")
     if major is not None:
+        if not 0 <= major <= 0xFFFF:
+            raise ValueError(f"--major は 0〜65535 で指定してください ({major})")
         h[8:10] = struct.pack(">H", major)
     h[CRC_OFF:CRC_OFF + 4] = struct.pack(">I", crc_of(h, body))
     return NasneBlowfish().chain_encrypt(bytes(h)) + body
@@ -59,17 +88,27 @@ def main():
     p = sub.add_parser("patch"); p.add_argument("src"); p.add_argument("dst"); p.add_argument("--major", type=int)
     a = ap.parse_args()
     if a.cmd == "split":
+        try:
+            with open(a.pkg, "rb") as f:
+                segments = split(f.read())
+        except ValueError as exc:
+            raise SystemExit(f"エラー: {exc}") from None
         os.makedirs(a.outdir, exist_ok=True)
-        for name, seg, h in split(open(a.pkg, "rb").read()):
-            stored = struct.unpack(">I", bytes(h[CRC_OFF:CRC_OFF + 4]))[0]
-            ok = crc_of(h, seg[64:]) == stored
-            open(os.path.join(a.outdir, name + ".bin"), "wb").write(seg)
+        for name, seg, h in segments:
+            with open(os.path.join(a.outdir, name + ".bin"), "wb") as f:
+                f.write(seg)
+            date = bytes(h[20:52]).rstrip(b"\0").decode(errors="backslashreplace")
             print(f"{name:4s} size={len(seg):#x} +8(major)={int.from_bytes(h[8:10],'big')} flag={h[14]} "
-                  f"hwtype={bytes(h[16:20]).hex()} date={bytes(h[20:52]).rstrip(b'\0').decode()!r} crc={'OK' if ok else 'NG'}")
+                  f"hwtype={bytes(h[16:20]).hex()} date={date!r} crc=OK")
     else:
-        seg = open(a.src, "rb").read()
-        out = patch(seg, a.major)
-        open(a.dst, "wb").write(out)
+        with open(a.src, "rb") as f:
+            seg = f.read()
+        try:
+            out = patch(seg, a.major)
+        except ValueError as exc:
+            raise SystemExit(f"エラー: {exc}") from None
+        with open(a.dst, "wb") as f:
+            f.write(out)
         h = header_of(out)
         print(f"{a.dst}: size={len(out):#x} +8(major)={int.from_bytes(h[8:10],'big')} "
               f"identical-to-src={out == seg}")
