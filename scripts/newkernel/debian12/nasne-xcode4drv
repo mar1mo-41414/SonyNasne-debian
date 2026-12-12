@@ -12,17 +12,40 @@
 KO=${NASNE_XCODE4DRV_KO:-/usr/local/lib/nasne/xcode4drv.ko}
 LOG=/var/log/nasne-xcode4drv.log
 DIR=/dev/vixs
+NODES="xcodedrv xcodedrv2 xcodedrv3 xcodedrv4"
+
+boxster_major() {
+    major=$(awk '$2=="boxster"{print $1}' /proc/devices) || return 1
+    case "$major" in
+        "") echo "boxster が /proc/devices に無い"; return 1 ;;
+        *[!0-9]*) echo "boxster のメジャー番号が不正($major)"; return 1 ;;
+    esac
+}
+
+# $1 がキャラクタデバイスで、番号が $2:$3 (10 進)と一致するか
+node_ok() {
+    [ -c "$1" ] || return 1
+    nums=$(stat -L -c '%t %T' "$1" 2>/dev/null) || return 1
+    set -- "$1" "$2" "$3" $nums
+    [ $# -eq 5 ] || return 1
+    case "$4$5" in *[!0-9a-fA-F]*) return 1 ;; esac
+    [ $((0x$4)) -eq "$2" ] && [ $((0x$5)) -eq "$3" ]
+}
 
 mknodes() {
-    major=$(awk '$2=="boxster"{print $1}' /proc/devices)
-    [ -n "$major" ] || return 1
-    mkdir -p $DIR
+    boxster_major || return 1
+    mkdir -p "$DIR" || return 1
     i=0
-    for n in xcodedrv xcodedrv2 xcodedrv3 xcodedrv4; do
-        [ -e $DIR/$n ] || mknod $DIR/$n c "$major" $i
+    for n in $NODES; do
+        if { [ -e "$DIR/$n" ] || [ -L "$DIR/$n" ]; } && ! node_ok "$DIR/$n" "$major" "$i"; then
+            echo "$DIR/$n の種別か番号が c $major:$i と違うので作り直す"
+            rm -f "$DIR/$n" || return 1
+        fi
+        [ -e "$DIR/$n" ] || mknod "$DIR/$n" c "$major" "$i" || return 1
+        node_ok "$DIR/$n" "$major" "$i" || { echo "$DIR/$n が c $major:$i になっていない"; return 1; }
+        chmod 666 "$DIR/$n" || return 1
         i=$((i + 1))
     done
-    chmod 666 $DIR/*
 }
 
 case "$1" in
@@ -34,14 +57,34 @@ case "$1" in
         [ -f "$KO" ] || { echo "$KO が無い" >> $LOG; echo "nasne-xcode4drv: $KO がありません" >&2; exit 1; }
         insmod "$KO" >> $LOG 2>&1 || { echo "insmod 失敗" >> $LOG; echo "nasne-xcode4drv: 読み込みに失敗(ログ: $LOG)" >&2; exit 1; }
     fi
-    mknodes || { echo "boxster が /proc/devices に無い" >> $LOG; exit 1; }
+    mknodes >> "$LOG" 2>&1 || { echo "nasne-xcode4drv: デバイスノードの準備に失敗(ログ: $LOG)" >&2; exit 1; }
     echo "OK" >> $LOG
     ;;
   stop|restart|force-reload)
     :       # アンロードしない
     ;;
   status)
-    if grep -q '^xcode4drv ' /proc/modules && [ -e $DIR/xcodedrv ]; then echo "xcode4drv: loaded"; else echo "xcode4drv: not loaded"; exit 3; fi
+    if ! grep -q '^xcode4drv ' /proc/modules; then
+        echo "xcode4drv: not loaded"
+        exit 3
+    fi
+    if ! boxster_major >/dev/null; then
+        echo "xcode4drv: boxster のメジャー番号を取得できません"
+        exit 3
+    fi
+    i=0
+    for n in $NODES; do
+        if [ ! -c "$DIR/$n" ]; then
+            echo "xcode4drv: デバイスノードがありません($DIR/$n)"
+            exit 3
+        fi
+        if ! node_ok "$DIR/$n" "$major" "$i"; then
+            echo "xcode4drv: デバイスノードの番号が違います(${DIR}/${n}、期待 c $major:$i)"
+            exit 3
+        fi
+        i=$((i + 1))
+    done
+    echo "xcode4drv: loaded"
     ;;
   *)
     echo "Usage: $0 {start|status}" >&2; exit 1
