@@ -429,3 +429,289 @@ diff -ruN a b
  #include <linux/interrupt.h>
  #include <linux/spinlock.h>
  #include <asm/io.h>
+diff -ruN a b
+--- a/kdrv/drv/i2c.c
++++ b/kdrv/drv/i2c.c
+@@ -34,6 +34,37 @@
+ 
+ void I2cCommandCompleteCallBack(PXCODEDEV pXcode, pvoid pI2cBuffer, uint32 temp, uint32 temp1);
+ 
++/* 非同期 I2C ウォッチドッグタイムアウト (ms) */
++unsigned int i2c_timeout_ms = 1000;
++
++#ifdef LINUX
++static struct timer_list i2c_wd_timer[I2CBLOCKMAX];
++static PXCODEDEV i2c_wd_dev[I2CBLOCKMAX];
++static unsigned long i2c_wd_deadline[I2CBLOCKMAX];
++static int i2c_wd_inited = 0;
++
++static void i2c_wd_timeout_fn(unsigned long block_id)
++{
++    if (block_id < I2CBLOCKMAX && i2c_wd_dev[block_id] != NULL)
++    {
++        i2c_process_queue(i2c_wd_dev[block_id], (uint32)block_id, DPC_TYPE_TIMER);
++    }
++}
++
++void i2c_cleanup_timers(void)
++{
++    int i;
++    if (!i2c_wd_inited)
++        return;
++    for (i = 0; i < I2CBLOCKMAX; i++)
++    {
++        del_timer_sync(&i2c_wd_timer[i]);
++        i2c_wd_dev[i] = NULL;
++    }
++    i2c_wd_inited = 0;
++}
++#endif
++
+ /******************************************************************************
+  * Function:                                                                  *
+  * int32 I2cCommand(pvoid Os_File_Data , PLINUXUSERCLIENT File_Data,          *
+@@ -356,6 +387,18 @@
+ } // end if
+ 
+ 
++#ifdef LINUX
++    /* 6.12: タイマーのコールバックは struct timer_list * を受け取り、.data メンバーが無いため、
++     * init_timer()/.function=/.data= は使えない。timer_setup() 相当は xc_timer_start()(xc_compat)が
++     * 起動(i2c_submit_command() 側)の都度行うので、ここでは未pending化とデバイスの対応付けだけ行う。 */
++    for (count = 0; count < I2CBLOCKMAX; count++)
++    {
++        if (i2c_wd_inited)
++            del_timer_sync(&i2c_wd_timer[count]);
++        i2c_wd_dev[count] = pXcode;
++    }
++    i2c_wd_inited = 1;
++#endif
+     retval = I2c_Init_Data_Table(pXcode);
+ 
+     return retval;
+@@ -618,6 +661,24 @@
+ #endif
+ //        KdPrint(("pXcode->ProcI2cComQueue[i2cblock].i2c_reg_offsets.command_reg_offset = %x\n", pXcode->ProcI2cComQueue[i2cblock].i2c_reg_offsets.command_reg_offset));
+ 
++#if defined(LINUX) && !defined(SERIALIZEI2C)
++        if (i2c_wd_inited)
++        {
++            unsigned long tmo_ms = i2c_timeout_ms ? i2c_timeout_ms : 1000;
++            unsigned long tmo_jiffies = (tmo_ms * HZ + 999) / 1000;
++            if (tmo_jiffies == 0)
++                tmo_jiffies = 1;
++            i2c_wd_dev[i2cblock] = pXcode;
++            i2c_wd_deadline[i2cblock] = jiffies + tmo_jiffies;
++            /* 6.12: timer_setup()+add_timer() は xc_timer_start()(xc_compat、struct timer_list * を
++             * 受け取る6.12のコールバックから、元の i2c_wd_timeout_fn(unsigned long) を data=i2cblock で
++             * 呼ぶ)で行う。add_timer() は未pendingが前提なので、張り直す前に必ず外す。 */
++            del_timer(&i2c_wd_timer[i2cblock]);
++            xc_timer_start(&i2c_wd_timer[i2cblock], (void (*)(unsigned long))i2c_wd_timeout_fn,
++                           (unsigned long)i2cblock, i2c_wd_deadline[i2cblock]);
++        }
++#endif
++
+ #ifdef SERIALIZEI2C
+ #ifdef VIXS_USBD
+         Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+@@ -756,6 +817,7 @@
+ 
+     I2CFUNCCOMPLETECALLBACK i2cfunccallback;
+     PI2CDATACOMBUFFER pcurrentdatabuffer;
++    PI2CDATACOMBUFFER pNext = NULL;
+     uint32    temp, temp1;
+     uint32    i2cblock;
+     uint32    count, count1;
+@@ -768,8 +830,9 @@
+         {
+             Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+ 
+-            if ((pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_COMPLETE) ||
+-                (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_FAIL_HW_ERROR))
++            if (((pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_COMPLETE) ||
++                 (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_FAIL_HW_ERROR)) &&
++                (pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com != NULL))
+             {
+                 pXcode->i2c_semaphore--;
+ 
+@@ -933,6 +996,10 @@
+                     }
+                 }
+ 
++#ifdef LINUX
++                if (i2c_wd_inited)
++                    del_timer(&i2c_wd_timer[count1]);
++#endif
+                 pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com = NULL;
+                 pXcode->ProcI2cComQueue[count1].current_completed = IOCTL_RET_NOT_USED;
+ 
+@@ -969,39 +1036,107 @@
+             }
+         } // end for
+     }
+-    else if (DPC_TYPE_TIMER)
++    else if (DpcType == DPC_TYPE_TIMER)
+     {
++        if (BlockId >= I2CBLOCKMAX)
++            return RET_SUCCESS;
++
+         Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+ 
+         pcurrentdatabuffer = pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com;
+-        i2cfunccallback = pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com->call_back;
++        if ((pcurrentdatabuffer == NULL) ||
++            (pXcode->ProcI2cComQueue[BlockId].current_completed != IOCTL_RET_CMD_PROCESSING)
++#ifdef LINUX
++            || time_before(jiffies, i2c_wd_deadline[BlockId])
++#endif
++           )
++        {
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            return RET_SUCCESS;
++        }
++
++        if (pXcode->i2c_semaphore > 0)
++            pXcode->i2c_semaphore--;
+ 
+-        pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com->is_complete = IOCTL_RET_CMD_HW_TIMED_OUT_ERROR;
++        i2cfunccallback = pcurrentdatabuffer->call_back;
++        pcurrentdatabuffer->is_complete = IOCTL_RET_TIMEDOUT;
++
++        recover_i2c_bus(pXcode);
++        if (MMR_WRITE_CHECK(pXcode, pXcode->ProcI2cComQueue[BlockId].i2c_reg_offsets.read_reg_offset, 0) == RET_NODEVICE)
++        {
++            pcurrentdatabuffer->is_complete = IOCTL_RET_NODEVICE;
++            pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com = NULL;
++            pXcode->ProcI2cComQueue[BlockId].current_completed = IOCTL_RET_NOT_USED;
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            if (i2cfunccallback != NULL)
++                i2cfunccallback(pXcode, (pvoid)pcurrentdatabuffer, 0, 0);
++            goto exit_i2c;
++        }
++        if (MMR_WRITE_CHECK(pXcode, XC_PPC_INT_STATUS, pXcode->ProcI2cComQueue[BlockId].i2c_reg_offsets.int_status_i2c_xferdone_mask) == RET_NODEVICE)
++        {
++            pcurrentdatabuffer->is_complete = IOCTL_RET_NODEVICE;
++            pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com = NULL;
++            pXcode->ProcI2cComQueue[BlockId].current_completed = IOCTL_RET_NOT_USED;
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            if (i2cfunccallback != NULL)
++                i2cfunccallback(pXcode, (pvoid)pcurrentdatabuffer, 0, 0);
++            goto exit_i2c;
++        }
+ 
+         pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com = NULL;
+         pXcode->ProcI2cComQueue[BlockId].current_completed = IOCTL_RET_NOT_USED;
+ 
++        if (pXcode->ProcI2cComQueue[BlockId].i2c_func_call_buffer[pXcode->ProcI2cComQueue[BlockId].tail].pi2c_data_com_buffer != NULL)
++        {
++            pXcode->ProcI2cComQueue[BlockId].full = I2CQUEUEEMPTY;
++            pNext = pXcode->ProcI2cComQueue[BlockId].i2c_func_call_buffer[pXcode->ProcI2cComQueue[BlockId].tail].pi2c_data_com_buffer;
++            pXcode->ProcI2cComQueue[BlockId].i2c_func_call_buffer[pXcode->ProcI2cComQueue[BlockId].tail].pi2c_data_com_buffer = NULL;
++            pXcode->ProcI2cComQueue[BlockId].tail += 1;
++            if (pXcode->ProcI2cComQueue[BlockId].tail >= I2CQUEUEBUFFERMAX)
++                pXcode->ProcI2cComQueue[BlockId].tail = 0;
++        }
++
+         Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+ 
+-        if ( i2cfunccallback != NULL)
++        if (pNext != NULL)
++            i2c_submit_command(pXcode, pNext);
++
++        if (i2cfunccallback != NULL)
+         {
+             i2cfunccallback(pXcode, (pvoid)pcurrentdatabuffer, 0, 0);
+         }
++        PMSG("i2c_timeout_fix: I2C block %u watchdog timeout recovered\n", BlockId);
+     }
+ 
+ exit_i2c:
++    Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++    if (pXcode->i2c_semaphore > 0)
++    {
++        Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++        return RET_SUCCESS;
++    }
++
+     //unlock i2c if locked
+     if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_I2C_HW_MUTEX) == RET_NODEVICE)
++    {
++        Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+         return RET_NODEVICE;
++    }
+ 
+ #ifdef XC4_VIPER
+     if (((temp_reg_val >> XC_I2C_HW_MUTEX_ID_SHIFT) & 0xF) == XC_I2C_INTERLOCK_DRV_ID)
+     {
+         if (MMR_WRITE_CHECK (pXcode, XC_I2C_HW_MUTEX, ((XC_I2C_INTERLOCK_DRV_ID & 0xF) << XC_I2C_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+-        	return RET_NODEVICE;
++        {
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            return RET_NODEVICE;
++        }
+ 
+         if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_I2C_HW_MUTEX) == RET_NODEVICE)
++        {
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+             return RET_NODEVICE;
++        }
+ 
+         //PDEBUG("I2C (Unlock Mutex) ---> XC_MIPS_INTERLOCK0 = %lx \n", temp_reg_val);
+     }
+@@ -1011,10 +1146,16 @@
+     if (temp_reg_val == (0x80000000|XC_I2C_INTERLOCK_DRV_ID))
+     {
+         if (MMR_WRITE_CHECK (pXcode, XC_I2C_HW_MUTEX, XC_I2C_INTERLOCK_DRV_ID) == RET_NODEVICE)
+-        	return RET_NODEVICE;
++        {
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            return RET_NODEVICE;
++        }
+ 
+         if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_I2C_HW_MUTEX) == RET_NODEVICE)
++        {
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+             return RET_NODEVICE;
++        }
+ 
+         //PDEBUG("I2C (Unlock Mutex) ---> XC_MIPS_INTERLOCK0 = %lx \n", temp_reg_val);
+     }
+@@ -1022,6 +1163,7 @@
+     //PDEBUG("I2C (Unlock Mutex) ---> XC_MIPS_INTERLOCK0 = %lx (Not Locked)!\n", temp_reg_val);
+ #endif //#ifdef XC4_VIPER
+ 
++    Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+     return RET_SUCCESS;
+ }
+ 
+diff -ruN a b
+--- a/kdrv/drv/Os_Linux_Init.c
++++ b/kdrv/drv/Os_Linux_Init.c
+@@ -56,6 +56,8 @@
+ module_param(Load2ndFirmware, int, 0);
+ extern int fw_secondary;
+ module_param(fw_secondary, int, 0);
++extern unsigned int i2c_timeout_ms;
++module_param(i2c_timeout_ms, uint, 0644);
+ #else
+ MODULE_PARM(Diagnostic, "int");
+ MODULE_PARM(Board_ID, "int");
+diff -ruN a b
+--- a/kdrv/drv/Os_Linux_Exit.c
++++ b/kdrv/drv/Os_Linux_Exit.c
+@@ -29,6 +29,7 @@
+ 
+ extern void freeXcodeResouces(PXCODEDEV pXcode);
+ extern void Driver_Exit(PXCODEDEV pXcode);
++extern void i2c_cleanup_timers(void);
+ 
+ extern uint32 devicecount;
+ extern PXCODEDEV pXcodeContext_Global[];
+@@ -65,6 +66,7 @@
+ 
+ 		pXcode = pXcodeContext_Global[count];
+ 
++		i2c_cleanup_timers();
+ 		Driver_Exit(pXcode);
+ 		freeXcodeResouces(pXcode);
+ 	}
