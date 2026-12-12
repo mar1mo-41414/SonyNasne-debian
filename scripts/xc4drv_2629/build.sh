@@ -1,10 +1,10 @@
 #!/bin/sh
-# xcode4drv.ko を、旧カーネル(2.6.29)向けに GPL ソースからビルドする。fw_secondary.patch(Issue #14 の対策)を当てる。
+# xcode4drv.ko を、旧カーネル(2.6.29)向けに GPL ソースからビルドする。fw_secondary.patch(Issue #14) と i2c_timeout_fix.patch(Issue #24) を当てる。
 # ファーム(Sony 由来の配列)はソースの一部で、再配布しないため、リポジトリには入れず、公開の AVDriver7GSP47.zip から作る。
 #   前提: scripts/fetch_gpl_sources.sh、docker build -t nasne-kcc:gcc432 scripts/kernel_build、
 #         NASNE_CUSTOM=1 sh scripts/kernel_build/build.sh で gpl_src/build/mips-linux-2.6.29 をビルド済み(実機のカーネルと同じ設定)
 #   使い方: sh scripts/xc4drv_2629/build.sh [出力ファイル(既定 gpl_src/build/xcode4drv.ko)]
-#   読み込み: insmod xcode4drv.ko fw_secondary=24(付けなければ純正と同じ動作。推奨値は 24)。docs/26 の 3.10・3.11
+#   読み込み: insmod xcode4drv.ko fw_secondary=24(付けなければ純正と同じ動作。推奨値は 24。i2c_timeout_ms 既定 1000)。docs/26 の 3.10・3.11
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/scripts/xc4drv_2629
@@ -25,6 +25,7 @@ for m in t.getmembers():
         t.extract(m, sys.argv[2])
 PY
 patch -p1 -s -d "$W" < "$HERE/fw_secondary.patch"
+patch -p1 -s -d "$W" < "$HERE/i2c_timeout_fix.patch"
 cp "$HERE/Kbuild" "$W/kdrv/Kbuild"
 docker run --rm --user "$(id -u):$(id -g)" -v "$KSRC":/work -v "$W":/xc nasne-kcc:gcc432 sh -c '
   make ARCH=mips CROSS_COMPILE=mipsel-linux- -j8 modules_prepare >/dev/null 2>&1
