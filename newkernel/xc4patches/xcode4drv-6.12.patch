@@ -162,6 +162,18 @@ diff -ruN a b
  #if defined (EM8620)
  		// No MMU, don't need to remap page range
 diff -ruN a b
+--- a/kdrv/drv/Os_Shared_Funct_IF.c
++++ b/kdrv/drv/Os_Shared_Funct_IF.c
+@@ -3275,7 +3275,7 @@
+ 
+ 	if (pIoctl->command == CMD_SDEV_SEND || pIoctl->command == CMD_SDEV_RECV || pIoctl->command == CMD2_SDEV_RECV_FRAME_PTR)
+ 	{
+-		if ( ((pIoctl->time_out_value < IOCTL_TIMEOUT_MIN) && (pIoctl->time_out_value > IOCTL_DEFAULT_TIMEOUT)) ||
++		if ( ((pIoctl->time_out_value < IOCTL_TIMEOUT_MIN) && (pIoctl->time_out_value > IOCTL_TIMEOUT_IMMEDIATE)) ||
+ 		pIoctl->time_out_value == IOCTL_NO_TIMEOUT)
+ 		{
+ 			pIoctl->driver_reserved.ioctl_timer_data.time_remaining = INFINITE_TIMEOUT;
+diff -ruN a b
 --- a/kdrv/drv/Os_Wrp_Funct.c
 +++ b/kdrv/drv/Os_Wrp_Funct.c
 @@ -56,37 +56,15 @@
@@ -1216,6 +1228,475 @@ diff -ruN a b
      // send command to MIPS
      ph2m = pdev->ph2m_close;
  
+diff -ruN a b
+--- a/kdrv/drv/txcmisc.c
++++ b/kdrv/drv/txcmisc.c
+@@ -306,8 +306,15 @@
+     if (p)
+     {
+         p->next = p->prev = p;
++        p->timeout_next = p->timeout_prev = p;
+         p->signature = STRM_DEV_SIGNATURE;
+         p->status = 0;
++        p->dev_close_busy = 0;
++        p->dev_ctrl_busy = 0;
++        p->dev_ctrl2_busy = 0;
++        p->dev_ts_ctrl_busy = 0;
++        p->pioctl_close = NULL;
++        p->pioctl_close2 = NULL;
+         p->free_dma_buf = 1;
+     }
+ 
+@@ -337,10 +344,22 @@
+ 
+     Wait_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ 
++    if (p->timeout_next && p->timeout_prev && p->timeout_next != p)
++    {
++        p->timeout_prev->timeout_next = p->timeout_next;
++        p->timeout_next->timeout_prev = p->timeout_prev;
++        p->timeout_next = p;
++        p->timeout_prev = p;
++    }
++
+     p->next = pc->free_strm_dev.next;
+     pc->free_strm_dev.next = p;
+     p->signature = 0;
+     p->status = 0;
++    p->dev_close_busy = 0;
++    p->dev_ctrl_busy = 0;
++    p->dev_ctrl2_busy = 0;
++    p->dev_ts_ctrl_busy = 0;
+ 
+     txc_release_dma_buf_to_reserved(pXcode, p);
+ 
+@@ -423,7 +442,6 @@
+ //-----------------------------------------------------------------
+ void txc_push_pending_open_dev(PXCODEDEV pXcode, pstrmdev p, puint32 openstream_counter)
+ {
+-#ifndef BCAS
+ #ifndef VIXS_USBD
+     uint32 irql;
+     pstrmdevctrl pc;
+@@ -432,18 +450,19 @@
+ 
+     if (!(p->status & STRMDEV_STAT_ACTIVE))
+     {
+-        p->timeout_next = &pc->pending_strm_dev;
+-
+         Wait_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ 
+-        p->timeout_prev = pc->pending_strm_dev.timeout_prev;
+-        pc->pending_strm_dev.timeout_prev->timeout_next = p;
+-        pc->pending_strm_dev.timeout_prev = p;
+-        *openstream_counter += 1;
++        if (!p->timeout_next || p->timeout_next == p)
++        {
++            p->timeout_next = &pc->pending_strm_dev;
++            p->timeout_prev = pc->pending_strm_dev.timeout_prev;
++            pc->pending_strm_dev.timeout_prev->timeout_next = p;
++            pc->pending_strm_dev.timeout_prev = p;
++            *openstream_counter += 1;
++        }
+ 
+         Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
+     }
+-#endif    
+ #endif
+ }
+ // txc_push_pending_open_dev()
+@@ -460,7 +479,6 @@
+ //-----------------------------------------------------------------
+ void txc_pop_pending_open_dev(PXCODEDEV pXcode, pstrmdev p, puint32 openstream_counter)
+ {
+-#ifndef BCAS
+ #ifndef VIXS_USBD
+     uint32 irql;
+     pstrmdevctrl pc;
+@@ -471,13 +489,18 @@
+ 
+     Wait_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ 
+-    *openstream_counter -= 1;
+-    pr->timeout_next = p->timeout_next;
+-    p->timeout_next->timeout_prev = pr;
++    if (p->timeout_next && p->timeout_prev && p->timeout_next != p)
++    {
++        if (*openstream_counter > 0)
++            *openstream_counter -= 1;
++        p->timeout_prev->timeout_next = p->timeout_next;
++        p->timeout_next->timeout_prev = p->timeout_prev;
++        p->timeout_next = p;
++        p->timeout_prev = p;
++    }
+ 
+     Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ #endif
+-#endif
+ }
+ // txc_pop_pending_open_dev()
+ 
+diff -ruN a b
+--- a/kdrv/drv/txcread.c
++++ b/kdrv/drv/txcread.c
+@@ -40,6 +40,8 @@
+     
+     ph2m = (PMIPSDATACOMBUFFER)ph2m_packet;
+     preq = (PIOCTLSDEVDATA)ph2m->pdrv_data;
++    ph2m->pdrv_data = NULL;
++    ph2m->pioctl = NULL;
+ 
+     if (preq != NULL)
+     {
+@@ -615,7 +617,14 @@
+                 }
+                 else
+                 {
+-                    rc = IOCTL_RET_CMD_FAILED;
++                    if (!(pdev->status & STRMDEV_STAT_DISABLED))
++                    {
++                        rc = IOCTL_RET_CMD_PROCESSING;
++                    }
++                    else
++                    {
++                        rc = IOCTL_RET_CMD_FAILED;
++                    }
+                 }
+             }
+         }
+@@ -1376,13 +1385,15 @@
+         pctl->dma_linaddr_array_offset[pfrm->frm_addr] = pfrm->frm_size;
+ 
+         //Calculate free dmabuffer num
++        txc_lock_dev_usr(pXcode, pctl->pdev, &irql);
+         ptmpfrm = pctl->frm_next;
+         cnt = 0;
+-        while(ptmpfrm != &pctl->frm_queue)
++        while(ptmpfrm && ptmpfrm != (pfrm_desc)&pctl->frm_queue && ptmpfrm != ptmpfrm->next_frm && cnt < 64)
+         {
+             cnt++;
+             ptmpfrm = ptmpfrm->next_frm;
+         }
++        txc_unlock_dev_usr(pXcode, pctl->pdev, &irql);
+ 
+         pioctl->free_dmabuffer_num = pctl->dma_buf.num_dma_buf - cnt;
+ #endif
+diff -ruN a b
+--- a/kdrv/drv/txctime.c
++++ b/kdrv/drv/txctime.c
+@@ -83,7 +83,7 @@
+     uint32 rc;
+     pstrmdev    pdev;
+ 
+-    p = qfirst->next;
++    p = (qfirst == qhead) ? qhead->next : qfirst;
+ 
+     while ((p != qhead) && (p != p->next))
+     {
+@@ -189,6 +189,15 @@
+             p->next->prev = p->prev;
+             p->prev->next = p->next;
+ 
++            {
++                psdev_output_ctrl pctl_out = (psdev_output_ctrl)p->pctrl;
++                if (pctl_out && pctl_out->ph2m && pctl_out->ph2m->pdrv_data == (pvoid)p)
++                {
++                    pctl_out->ph2m->pdrv_data = NULL;
++                    pctl_out->ph2m->pioctl = NULL;
++                }
++            }
++
+             *(puint32)((uint32_ptr)p->pioctl + size_offset) = 0;
+ 
+             if ( ((pstrmdev)p->pdev)->status & STRMDEV_STAT_FAIL_SD_IS_HD)
+@@ -313,15 +322,21 @@
+ 
+             pdev = p->pdev;
+ 
+-            Free_Mips_Com_Buffer(pXcode, pdev->ph2m_close);
++            if (pdev->ph2m_close)
++            {
++                pdev->ph2m_close->pdrv_data = NULL;
++                pdev->ph2m_close->pioctl = NULL;
++                Free_Mips_Com_Buffer(pXcode, pdev->ph2m_close);
++                pdev->ph2m_close = NULL;
++            }
+ 
+             pdev->status &= ~STRMDEV_STAT_CLOSING;
+             pXcode->openstream_semaphore--;
+             pdev->status |= STRMDEV_STAT_CLOSED;
+-            txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+-            PDEBUG("FW HANG FW HANG -- FORCE TO CLOSE THE STREAM: 0x%lx\n", pdev);
++            PERROR("close_timeout_fix: force close timed-out stream 0x%lx (fw=%u)\n", (unsigned long)pdev, Check_Mips_Status(pXcode));
+ 			pXcode->lock_dev_dpc = 1;
+             txc_do_close_dpc(pXcode, pdev, pirql);
++            break;
+         }
+         p = q;
+     }
+@@ -342,8 +357,18 @@
+ 
+     txc_lock_dev_dpc(pXcode, pdev, &irql);
+ 
++    if (pdev->signature != STRM_DEV_SIGNATURE)
++    {
++        txc_unlock_dev_dpc(pXcode, pdev, &irql);
++        return;
++    }
++
+     if (!(pdev->status & STRMDEV_STAT_CLOSED))
+     {
++        // Only run active-stream DMA timeouts and timer_kick on active devices
++        // (never on opening/closing devices in pending_strm_dev).
++        if (pdev->status & STRMDEV_STAT_ACTIVE)
++        {
+         // check for timeout first
+ 
+         if (pdev->status & STRMDEV_STAT_VIDEO_OUT)
+@@ -586,9 +611,37 @@
+             {
+                 if (Check_Mips_Status(pXcode)==FW_ALIVE)
+                 {
+-                    txc_write_queue_check_timeout(pXcode, &pdev->video_in_ctrl.req_list,
+-                                                  pdev->video_in_ctrl.req_list.next,
+-                                                  (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++                    PIOCTLSDEVDATA phead = &pdev->video_in_ctrl.req_list;
++                    PIOCTLSDEVDATA pfirst = phead->next;
++                    if ((pfirst != phead) &&
++                        (pdev->video_in_ctrl.busy == READY_TO_REMOVE_REQ) &&
++                        (Check_Ioctl_Time_Out(pXcode, pfirst->pioctl) != OS_SUCCESS))
++                    {
++                        PERROR("==================>>>>> %lx : Timeout processing video in request (FW_ALIVE)\n", (unsigned long)pdev);
++                        pdev->video_in_ctrl.current_preq = NULL;
++                        pdev->video_in_ctrl.bytes_sent = 0;
++                        pdev->video_in_ctrl.video_data_left = 0;
++                        if (pdev->video_in_ctrl.ph2m)
++                        {
++                            pdev->video_in_ctrl.ph2m->pdrv_data = NULL;
++                            pdev->video_in_ctrl.ph2m->pioctl = NULL;
++                        }
++                        if (pdev->video_in_ctrl.dma_buf_indx_tail != pdev->video_in_ctrl.dma_buf_indx_head)
++                        {
++                            pdev->video_in_ctrl.dma_buf_indx_tail += 1;
++                            if (pdev->video_in_ctrl.dma_buf_indx_tail == pdev->video_in_ctrl.dma_buf.num_dma_buf)
++                                pdev->video_in_ctrl.dma_buf_indx_tail = 0;
++                        }
++                        txc_write_queue_check_timeout(pXcode, phead, phead,
++                                                      (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++                        pdev->video_in_ctrl.busy = 0;
++                    }
++                    else
++                    {
++                        txc_write_queue_check_timeout(pXcode, &pdev->video_in_ctrl.req_list,
++                                                      pdev->video_in_ctrl.req_list.next,
++                                                      (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++                    }
+                 }
+                 else if (pdev->video_in_ctrl.busy == 2)
+                 {
+@@ -935,6 +988,7 @@
+                                             &irql);
+             }
+         }
++        } // STRMDEV_STAT_ACTIVE
+ 
+         if (pdev->dev_open_capture_busy)
+         {
+@@ -979,11 +1033,13 @@
+         else if (pdev->dev_close_busy)
+         {
+             PDEBUG("!!!!! ===>>>> Check the close request queue = 0x%x\n", pdev->dev_close_busy);
++            txc_close_queue_check_timeout(pXcode, &pdev->open_call_ctrl.req_list, &irql);
+             if (Check_Mips_Status(pXcode)==FW_HANGUP)
+             {
+-                txc_close_queue_check_timeout(pXcode, &pdev->open_call_ctrl.req_list, &irql);
+                 Reset_All_semaphore(pXcode);
+             }
++            if (pXcode->lock_dev_dpc == 1)
++                return;
+         }
+ 
+         if (pdev->dev_ctrl_busy)
+@@ -1001,6 +1057,106 @@
+             txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ts_ctrl_busy);
+         }
+     }
++    else if (pdev->pioctl_close || pdev->pioctl_close2)
++    {
++        if (pdev->status & STRMDEV_STAT_VIDEO_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->video_out_ctrl.req_list,
++                                         &pdev->video_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->video_out_ctrl.busy &&
++                (pdev->video_out_ctrl.req_list.next == &pdev->video_out_ctrl.req_list))
++                pdev->video_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_GENERIC_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->generic_out_ctrl.req_list,
++                                         &pdev->generic_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->generic_out_ctrl.busy &&
++                (pdev->generic_out_ctrl.req_list.next == &pdev->generic_out_ctrl.req_list))
++                pdev->generic_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_DATA_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->data_out_ctrl.req_list,
++                                         &pdev->data_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->data_out_ctrl.busy &&
++                (pdev->data_out_ctrl.req_list.next == &pdev->data_out_ctrl.req_list))
++                pdev->data_out_ctrl.busy = 0;
++        }
++        if (pdev->dev_ctrl_busy) {
++            txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ctrl_busy);
++            if (pdev->ctrl_call_ctrl.req_list.next == &pdev->ctrl_call_ctrl.req_list)
++                pdev->dev_ctrl_busy = 0;
++        }
++        if (pdev->dev_ctrl2_busy) {
++            txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ctrl2_busy);
++            if (pdev->ctrl_call_ctrl.req_list.next == &pdev->ctrl_call_ctrl.req_list)
++                pdev->dev_ctrl2_busy = 0;
++        }
++        if (pdev->dev_ts_ctrl_busy) {
++            txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ts_ctrl_busy);
++            if (pdev->ctrl_call_ctrl.req_list.next == &pdev->ctrl_call_ctrl.req_list)
++                pdev->dev_ts_ctrl_busy = 0;
++        }
++
++        if (pdev->status & STRMDEV_STAT_FRPT_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->frpt_out_ctrl.req_list,
++                                         &pdev->frpt_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->frpt_out_ctrl.busy &&
++                (pdev->frpt_out_ctrl.req_list.next == &pdev->frpt_out_ctrl.req_list))
++                pdev->frpt_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_AUDIO_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->audio_out_ctrl.req_list,
++                                         &pdev->audio_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->audio_out_ctrl.busy &&
++                (pdev->audio_out_ctrl.req_list.next == &pdev->audio_out_ctrl.req_list))
++                pdev->audio_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_VIDEO_IN) {
++            if (pdev->video_in_ctrl.ph2m &&
++                pdev->video_in_ctrl.req_list.next != &pdev->video_in_ctrl.req_list &&
++                pdev->video_in_ctrl.ph2m->pdrv_data == (pvoid)pdev->video_in_ctrl.req_list.next &&
++                (Check_Ioctl_Time_Out(pXcode, pdev->video_in_ctrl.req_list.next->pioctl) != OS_SUCCESS ||
++                 Check_Mips_Status(pXcode) == FW_HANGUP)) {
++                pdev->video_in_ctrl.ph2m->pdrv_data = NULL;
++                pdev->video_in_ctrl.ph2m->pioctl = NULL;
++            }
++            txc_write_queue_check_timeout(pXcode, &pdev->video_in_ctrl.req_list,
++                                          &pdev->video_in_ctrl.req_list,
++                                          (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++            if (pdev->video_in_ctrl.busy &&
++                (pdev->video_in_ctrl.req_list.next == &pdev->video_in_ctrl.req_list))
++                pdev->video_in_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_AUDIO_IN) {
++            if (pdev->audio_in_ctrl.ph2m &&
++                pdev->audio_in_ctrl.req_list.next != &pdev->audio_in_ctrl.req_list &&
++                pdev->audio_in_ctrl.ph2m->pdrv_data == (pvoid)pdev->audio_in_ctrl.req_list.next &&
++                (Check_Ioctl_Time_Out(pXcode, pdev->audio_in_ctrl.req_list.next->pioctl) != OS_SUCCESS ||
++                 Check_Mips_Status(pXcode) == FW_HANGUP)) {
++                pdev->audio_in_ctrl.ph2m->pdrv_data = NULL;
++                pdev->audio_in_ctrl.ph2m->pioctl = NULL;
++            }
++            txc_write_queue_check_timeout(pXcode, &pdev->audio_in_ctrl.req_list,
++                                          &pdev->audio_in_ctrl.req_list,
++                                          (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++            if (pdev->audio_in_ctrl.busy &&
++                (pdev->audio_in_ctrl.req_list.next == &pdev->audio_in_ctrl.req_list))
++                pdev->audio_in_ctrl.busy = 0;
++        }
++
++        if (pdev->signature != STRM_DEV_SIGNATURE)
++        {
++            txc_unlock_dev_dpc(pXcode, pdev, &irql);
++            return;
++        }
++
++        txc_do_close_dpc(pXcode, pdev, &irql);
++        pXcode->lock_dev_dpc = 1;
++    }
+ 	if (pXcode->lock_dev_dpc != 1)
+ 		txc_unlock_dev_dpc(pXcode, pdev, &irql);
+ }
+@@ -1031,16 +1187,37 @@
+ 		return;
+ 	}
+ 
+-	pc->strm_timerbusy = 1;
+-	Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
+-
+-	while ((pdev = p->next) != &pc->act_strm_dev)
+ 	{
+-		txc_dev_timer_handler(pXcode, pdev);
+-		p = pdev;
++		pstrmdev act_devs[32];
++		pstrmdev pend_devs[32];
++		uint32 n_act = 0, n_pend = 0, idx;
++
++		pc->strm_timerbusy = 1;
++
++		pdev = pc->act_strm_dev.next;
++		while (pdev != &pc->act_strm_dev && pdev != pdev->next && n_act < 32)
++		{
++			act_devs[n_act++] = pdev;
++			pdev = pdev->next;
++		}
++
++		pdev = pending_strm->timeout_next;
++		while (pdev != pending_strm && pdev != pdev->timeout_next && n_pend < 32)
++		{
++			pend_devs[n_pend++] = pdev;
++			pdev = pdev->timeout_next;
++		}
++
++		Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
++
++		for (idx = 0; idx < n_act; idx++)
++			txc_dev_timer_handler(pXcode, act_devs[idx]);
++
++		for (idx = 0; idx < n_pend; idx++)
++			txc_dev_timer_handler(pXcode, pend_devs[idx]);
++
++		pc->strm_timerbusy = 0;
+ 	}
+-    
+- 	pc->strm_timerbusy = 0;
+ #endif
+ }
+ // txc_timer_handler()
+diff -ruN a b
+--- a/kdrv/drv/txcwrite.c
++++ b/kdrv/drv/txcwrite.c
+@@ -797,6 +797,14 @@
+         (temp1 & ST_IO_DATA) || (temp1 & ST_IO_CONTENT_KEY) || (temp1 & ST_IO_IV))
+     {
+         pctl = &pdev->video_in_ctrl;
++        if (pctl->current_preq == NULL)
++        {
++            PERROR("0x%lx -- INPUT_DONE: current_preq == NULL (timed out)\n", (unsigned long)pdev);
++            if (WRITEL_CHECK(pXcode, CMD_OK, &ppack->PacketProcessed) == RET_NODEVICE)
++                return;
++            Send_Mips_Ack(pXcode, READL(&ppack->procIdx));
++            return;
++        }
+         if (temp1 & ST_IO_GENERIC)
+         {
+             PDEBUG("0x%lx -- INPUT_DONE: ST_IO_GENERIC\n", pdev);
+@@ -1005,6 +1013,8 @@
+         pctl = (psdev_input_ctrl)preq->pctrl;
+         PDEBUG("Entering txc_write_post_input_ready: pctl=0x%x\n", pctl);
+         pioctl = (PIOCTLSDEVSEND)ph2m->pioctl;
++        ph2m->pdrv_data = NULL;
++        ph2m->pioctl = NULL;
+         PDEBUG("Entering txc_write_post_input_ready: pioctl=0x%x\n", pioctl);
+ 
+         txc_log(pXcode, pctl->pdev, "writ", " pos", "t h2", "m\0\0\0",
 diff -ruN a b
 --- a/kdrv/inc/devcontext.h
 +++ b/kdrv/inc/devcontext.h
