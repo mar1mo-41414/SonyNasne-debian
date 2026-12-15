@@ -19,6 +19,7 @@
 #include <linux/interrupt.h>
 #include <linux/highmem.h>
 #include <linux/pagemap.h>
+#include <linux/platform_device.h>
 
 /* ドライバが DMA に使う struct device(Os_Linux_Init.c が platform_device を作って入れる) */
 extern struct device *xc_dma_dev;
@@ -33,7 +34,7 @@ extern struct device *xc_dma_dev;
 #define PCI_DMA_FROMDEVICE	DMA_FROM_DEVICE
 #define pci_map_single(d, p, s, dir)	dma_map_single(xc_dma_dev, (p), (s), (dir))
 #define pci_unmap_single(d, a, s, dir)	dma_unmap_single(xc_dma_dev, (a), (s), (dir))
-#define pci_alloc_consistent(d, s, h)	dma_alloc_coherent(xc_dma_dev, (s), (h), GFP_KERNEL)
+#define pci_alloc_consistent(d, s, h)	dma_alloc_coherent(xc_dma_dev, (s), (h), GFP_ATOMIC)
 #define pci_free_consistent(d, s, v, h)	dma_free_coherent(xc_dma_dev, (s), (v), (h))
 
 /* 6.12 には無い(元のコードは pXcode->fs_old に保存するだけで、set_fs は使っていない) */
