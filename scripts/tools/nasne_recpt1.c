@@ -1010,18 +1010,19 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
                  * ただしその PAT は Issue #16 の修正 (network_PID 0x1f -> 実 NIT の 0x0010 + CRC 再計算) を通す */
                 if (p) for (k = 0; k + 192 <= sz; k += 192) if (p[k + 4] == 0x47 && (want_sid || (p[k + 5] & 0x1f) + p[k + 6] != 0)) {
                     unsigned long pid2 = ((p[k + 5] & 0x1f) << 8) | p[k + 6];
-                    if (!av_first) { if (pid2 == s->vpid || (s->num_audio && pid2 == s->apid[0])) { av_first = 1; lgx("first A/V packet, ms since stream start", now_ms() - t_start); lgx("first A/V packet pid", pid2); bcas_unlock(); } }
+                    if (!av_first) { if (pid2 == s->vpid || (s->num_audio && pid2 == s->apid[0])) { unsigned char *dp; unsigned long dsz; int dn; av_first = 1; lgx("first A/V packet, ms since stream start", now_ms() - t_start); lgx("first A/V packet pid", pid2); bcas_unlock(); for (dn = 0; dn < 16 && recv_pt(1, &dp, &dsz); dn++) {} } }
                     if (want_sid && pid2 == 0) put_pkt(patfix_network_pid(p + k + 4)); else put_pkt(p + k + 4);
                 }
                 prev_sec = idx;
             }
         } else if (rv == 6) {
-            if (++nto > 100) { err("出力が止まった\n"); break; }          /* 約20秒 */
+            if (++nto > 30) { err("出力が止まった\n"); break; }          /* 約6秒 */
         } else { err("RECV エラー rv="); errhex(rv); err("\n"); break; }
-        {   /* SI(NIT/SDT/EIT/TOT 等)およびPMTをPSIストリームから混ぜる */
-            unsigned char *p; unsigned long psz;
-            if (recv_pt(1, &p, &psz)) for (k = 0; k + 188 <= psz; k += 188)
-                if (p[k] == 0x47 && is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
+        if (av_first) { /* SI(NIT/SDT/EIT/TOT 等)をPSIストリームから混ぜる(8槽リングを最大8槽まで掃く) */
+            unsigned char *p; unsigned long psz; int pt_n;
+            for (pt_n = 0; pt_n < 8 && recv_pt(1, &p, &psz); pt_n++)
+                for (k = 0; k + 188 <= psz; k += 188)
+                    if (p[k] == 0x47 && is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
         }
         if (olen) flush_out();
     }
