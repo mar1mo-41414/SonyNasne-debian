@@ -421,6 +421,190 @@ diff -ruN a b
          return OS_FAILURE;
      }
 diff -ruN a b
+--- a/kdrv/drv/dma.c
++++ b/kdrv/drv/dma.c
+@@ -2057,6 +2057,8 @@
+                     goto dma_submit_exit;
+ 
+ #ifdef XC4_VIPER
++                {
++                uint32 dma_mutex_wait = 0;
+                 while (((temp_reg_val >> XC_INDIRECT_DMA0_MUTEX_ID_SHIFT) & 0xF) != XC_INDIRECT_DMA0_INTERLOCK_DRV_ID)
+                 {
+                     if (MMR_WRITE_CHECK (pXcode, XC_INDIRECT_DMA0_MUTEX, ((XC_INDIRECT_DMA0_INTERLOCK_DRV_ID & 0xF) << XC_INDIRECT_DMA0_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+@@ -2065,7 +2067,13 @@
+                     if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_INDIRECT_DMA0_MUTEX) == RET_NODEVICE)
+                     goto dma_submit_exit;
+ 
+-                    //PDEBUG("DMA (Get Mutex) ---> XC_MIPS_INTERLOCK15 = %lx \n", temp_reg_val);
++                    if (++dma_mutex_wait >= 50000) {
++                        PERROR("dma_mutex_fix: dma.c XC_INDIRECT_DMA0_MUTEX timeout (val=0x%08x)\n", temp_reg_val);
++                        retval = RET_NODEVICE;
++                        goto dma_submit_exit;
++                    }
++                    udelay(1);
++                }
+                 }
+ #else //#ifdef XC4_VIPER
+                 while (temp_reg_val != (0x80000000|XC_INDIRECT_DMA0_INTERLOCK_DRV_ID))
+diff -ruN a b
+--- a/kdrv/drv/dmacamino.c
++++ b/kdrv/drv/dmacamino.c
+@@ -1232,15 +1232,22 @@
+                 goto dma_submit_exit;
+ 
+ #ifdef XC4_VIPER
++            {
++            uint32 dma_mutex_wait = 0;
+             while (((temp_reg_val >> XC_INDIRECT_DMA0_MUTEX_ID_SHIFT) & 0xF) != XC_INDIRECT_DMA0_INTERLOCK_DRV_ID)
+             {
+                 if (MMR_WRITE_CHECK (pXcode, XC_INDIRECT_DMA0_MUTEX, ((XC_INDIRECT_DMA0_INTERLOCK_DRV_ID & 0xF) << XC_INDIRECT_DMA0_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+-                    goto dma_submit_exit;
++                    return RET_NODEVICE;
+ 
+                 if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_INDIRECT_DMA0_MUTEX) == RET_NODEVICE)
+-                    goto dma_submit_exit;
++                    return RET_NODEVICE;
+ 
+-                //PDEBUG("DMA (Get Mutex) ---> XC_MIPS_INTERLOCK15 = %lx \n", temp_reg_val);
++                if (++dma_mutex_wait >= 50000) {
++                    PERROR("dma_mutex_fix: dmacamino.c XC_INDIRECT_DMA0_MUTEX timeout (val=0x%08x)\n", temp_reg_val);
++                    return RET_NODEVICE;
++                }
++                udelay(1);
++            }
+             }
+ #else //#ifdef XC4_VIPER
+             while (temp_reg_val != (0x80000000|XC_INDIRECT_DMA0_INTERLOCK_DRV_ID))
+@@ -2019,10 +2026,18 @@
+ 
+     temp = MMR_READ(XC_DIRECT_DMAB_MUTEX);
+ #ifdef XC4_VIPER
++    {
++    uint32 dmab_wait = 0;
+     while (((temp >> XC_DIRECT_DMAB_MUTEX_ID_SHIFT) & 0xF) != XC_DIRECT_DMAB_INTERLOCK_DRV_ID)
+     {
+         MMR_WRITE(XC_DIRECT_DMAB_MUTEX, ((XC_DIRECT_DMAB_INTERLOCK_DRV_ID & 0xF) << XC_DIRECT_DMAB_MUTEX_ID_SHIFT));
+         temp = MMR_READ(XC_DIRECT_DMAB_MUTEX);
++        if (++dmab_wait >= 50000) {
++            PERROR("dma_mutex_fix: dmacamino.c XC_DIRECT_DMAB_MUTEX timeout (val=0x%08x)\n", temp);
++            return 0;
++        }
++        udelay(1);
++    }
+     }
+ #else //#ifdef XC4_VIPER
+     while (temp != (0x80000000 | XC_DIRECT_DMAB_INTERLOCK_DRV_ID))
+@@ -2043,7 +2058,16 @@
+     MMR_WRITE(XC_DMA_DIRECT_LSRC_B, addrSrcHost);
+     MMR_WRITE(XC_DMA_DIRECT_DMACMD_B, command);
+ 
+-    while (MMR_READ(XC_DMA_STATUS) & XC_DMA_STATUS_DIRECT_B_MASK);
++    {
++        uint32 dmab_busy_wait = 0;
++        while (MMR_READ(XC_DMA_STATUS) & XC_DMA_STATUS_DIRECT_B_MASK) {
++            if (++dmab_busy_wait >= 50000) {
++                PERROR("dma_mutex_fix: dmacamino.c XC_DMA_STATUS_DIRECT_B_MASK timeout\n");
++                break;
++            }
++            udelay(1);
++        }
++    }
+     
+     // unlock direct dma channel 0
+     temp = MMR_READ(XC_DIRECT_DMAB_MUTEX);
+diff -ruN a b
+--- a/kdrv/drv/gpio.c
++++ b/kdrv/drv/gpio.c
+@@ -166,13 +166,21 @@
+ 	if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 		goto gpio_setoutputmode_exit;
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_setoutputmode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_setoutputmode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_setoutputmode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_setoutputmode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER
+ 	while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+ 	{
+@@ -842,13 +850,21 @@
+ 	if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 		goto gpio_writemode_exit;
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_writemode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_writemode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_writemode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_writemode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER	
+ 	while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+ 	{
+@@ -1516,13 +1532,21 @@
+ 	if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 		goto gpio_readmode_exit;
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_readmode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_readmode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_readmode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_readmode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER	
+ 	while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+ 	{
+@@ -2166,13 +2190,21 @@
+         goto gpio_setinputmode_exit;
+ 
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_setinputmode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_setinputmode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_setinputmode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_setinputmode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER	
+     while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+     {
+diff -ruN a b
 --- a/kdrv/drv/i2c.c
 +++ b/kdrv/drv/i2c.c
 @@ -34,6 +34,37 @@
@@ -678,7 +862,7 @@ diff -ruN a b
 diff -ruN a b
 --- a/kdrv/drv/mips.c
 +++ b/kdrv/drv/mips.c
-@@ -1746,6 +1746,38 @@
+@@ -1746,6 +1746,97 @@
  #endif
  }
  
@@ -714,14 +898,75 @@ diff -ruN a b
 +    return OS_SUCCESS;
 +}
 +
++/*
++ * nasne: Drain XC_SCC0 FIFO (read 0x102c x64) before every T=1 TX at 0x268b1e
++ * via codecave at 0x2edff0, and shorten no-response retry timeout at 0x20bac0
++ * from 2000 ms (0x7d0) to 400 ms (0x190).
++ */
++static uint32 xc_fw_patch_scc0_fifo(PXCODEDEV pXcode, uint32 fb_offset)
++{
++    static const uint32 site_orig[5] = {
++        0x70cfb080, 0x3a14006d, 0x08011000, 0x1800e101, 0x13d40060
++    };
++    static const uint32 site_new[5] = {
++        0x0cd6b080, 0x78e04280, 0x78e078e0, 0x78e078e0, 0x13d478e0
++    };
++    static const uint32 cave_new[11] = {
++        0x006d70cf, 0x10003a14, 0x69210801, 0x00601800,
++        0x28001104, 0x000070c7, 0xd9400ff8, 0x08021034,
++        0x80412142, 0xffc207f8, 0x00007ee0
++    };
++    volatile uint32 *base = (volatile uint32 *)(fb_offset + (uint32_ptr)pXcode->pmmfb);
++    uint32 v, i;
++
++    for (i = 0; i < 5; i++) {
++        if (READL_CHECK(pXcode, &v, base + (0x268b1c / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++        if (v != site_orig[i]) {
++            PMSG("fw_scc0_fix: unexpected site[%u]=%08x, not patched\n", i, v);
++            return OS_SUCCESS;
++        }
++    }
++    for (i = 0; i < 11; i++) {
++        if (READL_CHECK(pXcode, &v, base + (0x2edff0 / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++        if (v != 0) {
++            PMSG("fw_scc0_fix: non-zero cave[%u]=%08x, not patched\n", i, v);
++            return OS_SUCCESS;
++        }
++    }
++    if (READL_CHECK(pXcode, &v, base + (0x20bac0 / 4)) == RET_NODEVICE)
++        return RET_NODEVICE;
++    if (v != 0x07d00000) {
++        PMSG("fw_scc0_fix: unexpected timeout=%08x, not patched\n", v);
++        return OS_SUCCESS;
++    }
++
++    for (i = 0; i < 11; i++) {
++        if (WRITEL_CHECK(pXcode, cave_new[i], base + (0x2edff0 / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++    }
++    for (i = 0; i < 5; i++) {
++        if (WRITEL_CHECK(pXcode, site_new[i], base + (0x268b1c / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++    }
++    if (WRITEL_CHECK(pXcode, 0x01900000, base + (0x20bac0 / 4)) == RET_NODEVICE)
++        return RET_NODEVICE;
++
++    PMSG("fw_scc0_fix: patched TX FIFO drain + 400ms timeout\n");
++    return OS_SUCCESS;
++}
++
  static uint32 Down_Load_Embedded_Secured_Mips_Prog(PXCODEDEV pXcode, uint32 fb_offset)
  {
      uint32  count;
-@@ -1792,6 +1824,8 @@
+@@ -1792,6 +1883,10 @@
  		offset += temp;
  	}
  	PDEBUG("Decrypt mips code finished\n");
 +	if (xc_fw_patch_secondary(pXcode, fb_offset) == RET_NODEVICE)
++		return RET_NODEVICE;
++	if (xc_fw_patch_scc0_fifo(pXcode, fb_offset) == RET_NODEVICE)
 +		return RET_NODEVICE;
   
  	return OS_SUCCESS;
