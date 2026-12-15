@@ -45,9 +45,11 @@ def have(cmd):
 def check(verbose=True):
     missing = []
     for cmd, pkg, required, why in NEED:
-        ok = have(cmd)
+        found = cmd if have(cmd) else ("qemu-mipsel" if cmd == "qemu-mipsel-static" and have("qemu-mipsel") else None)
+        ok = found is not None
+        label = found or cmd
         if verbose:
-            print(f"  [{'OK' if ok else ('NG' if required else '--')}] {cmd:24s} {'' if ok else '← apt: ' + pkg}  {why}")
+            print(f"  [{'OK' if ok else ('NG' if required else '--')}] {label:24s} {'' if ok else '← apt: ' + pkg}  {why}")
         if not ok and required:
             missing.append(pkg)
     # binfmt(qemu-user-static を入れると自動登録される)
