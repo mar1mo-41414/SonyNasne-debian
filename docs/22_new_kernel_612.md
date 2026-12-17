@@ -78,6 +78,12 @@ nasne の自作カーネルを、Linux 2.6.29 から **6.12 LTS** に置き換�
 - **モジュール対応と KNL スロット**: モジュールを使うには `MODULES=y` が要るが、輸出シンボルの表で、gzip 後が約 88KB 増えて KNL スロットに収まらない。**`TRIM_UNUSED_KSYMS`** で、`xcode4drv.ko` が使う約 65 シンボルだけに絞る(`newkernel/xc4drv/ksyms_whitelist.txt`)。
 - **I2C ブロック1(チューナー)が応答しない問題**: ファームが基板(チューナー部)の電源を入れる前に、I2C1 の SDA/SCL が Low のため、I2C1 のマスターが「バスビジー」(`I2C1_COMMAND` の bit29)に張り付き、復調 IC が全く ACK しない(戻り値 `0x0e`)。`PPC_SFT_RSTN` の bit0 を一度落として戻すと復帰する。**初期化の最後に、バスビジーならこのソフトリセットを1回行う**処理(`xc_i2c_unwedge`)をパッチに入れた。
 - 旧カーネルとの SoC レジスタ全域の差分(`physio` で 4KB ずつ)を取る方法が、切り分けに有効だった。
+- **6.12 移植に伴う競合・ハング・UAF 対策**:
+  > **層**: 【新】
+  - `spin_lock_irqsave` 保持中の `Unmap_Kernel_To_User()`(`vm_munmap`)呼び出しをロック解放後へ移動し、`pci_alloc_consistent` 互換を `GFP_ATOMIC` へ修正した。
+  - `txctime.c` で `video_out_ctrl` のタイムアウト検査開始位置を `req_list.next` へ復元し、`WAITQUEUEEVENT` 解放前の `ph2m->pdrv_data` / `pioctl` クリアおよび `pending_strm_dev` 走査・解放時の競合を修正して、負荷時の `0x19191919` Oops(`__wake_up_common`)を解消した。
+  - `dma.c` / `dmacamino.c` / `gpio.c` の `HW_MUTEX` 待機ループに 50ms 上限を追加し、`mips.c` に `xc_fw_patch_scc0_fifo`(`XC_SCC0` FIFO 掃き出しと再試行タイムアウト `2000ms -> 400ms`)を導入した。
+  - **検証状況**: 検証済みは CECH-ZNR2J 1 台(`Linux 6.12.112`、`cold boot` および `netconsole` 監視下の連続受信・連続局切替)。BS/CS・2 系統同時は検証不可(手元に環境なし)、数時間〜数日の長時間連続稼働は後日検証。
 
 ## 5. KNL スロットの容量
 
