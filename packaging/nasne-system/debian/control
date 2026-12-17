@@ -1,0 +1,34 @@
+Source: nasne-system
+Section: admin
+Priority: optional
+Maintainer: Nasnebian Project <markun@apt.markun.f5.si>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+
+Package: nasne-system
+Architecture: mipsel
+Depends: nasne-xcode4drv, perl, ntpsec-ntpdate, ${misc:Depends}
+Recommends: smartmontools, hdparm, fake-hwclock, nasne-tools
+Description: Essential system services for Debian running on nasne
+ Resident services that make a Debian system on the Sony nasne behave
+ like the appliance it is:
+ .
+  * nasne-mcu-wd: confirms the MCU watchdog is stopped (the in-kernel
+    nasne-mcu driver does the actual work on 6.12) and provides the
+    nasne-mcu-wd name other services order themselves after.
+  * nasne-led / nasne-ledd: front REC/LAN/PWR LED daemon. The init
+    script also needs nasne-ledctl from the nasne-tools package
+    (recommended below) to start.
+  * nasne-status / nasne-statusd: read-only status page on port 8302
+    (HTML, JSON and Prometheus formats). Uses smartctl/hdparm when
+    available (recommended).
+  * nasne-powerbtn: poweroff on long press of the power button.
+  * a-nasne-poweroff: final power cut at shutdown; also arms the MCU
+    wake timer from the file nasne-waked maintains.
+  * mcui2c: shell compatibility tool talking to the MCU through the
+    in-kernel nasne-mcu driver's sysfs.
+  * nasne-time if-up hook + nasne-time-sync daemon: step the clock with
+    ntpdig when a network interface comes up, and keep stepping it every
+    10 minutes while the system runs. The nasne has no RTC and its clock
+    drifts noticeably (seconds per hour), so the one sync at interface-up
+    is not enough for long uptimes.

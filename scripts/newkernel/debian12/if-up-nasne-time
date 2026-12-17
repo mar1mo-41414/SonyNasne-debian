@@ -5,6 +5,7 @@
 # 注意: if-up.d は、起動中に複数回(eth0 の up、ほかの経路)呼ばれることがある。ntpdig -S は、測ったずれの分だけ時計を進める(段階的修正)ので、
 #   同時に2つ走ると、どちらも同じずれを測って、2回進める(7分遅れていたら、正しい時刻になったあと、さらに7分進む)。
 #   なので、flock で必ず1つずつ走らせる(あとから走るものは、すでに合っているので、ずれ≒0 で何もしない)。
+[ -f /etc/default/nasne-time ] && . /etc/default/nasne-time
 [ "$IFACE" = "lo" ] && exit 0
 SERVER=${NASNE_NTP_SERVER:-ntp.nict.jp}
 (

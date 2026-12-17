@@ -1,0 +1,27 @@
+# 対応ソースの入手方法
+
+このプロジェクトの配布物には、GNU General Public License(GPL)などで配布されているソフトウェアが含まれます。対応するソースコードは、次の方法で入手できます。
+
+## このプロジェクトが公開するもの
+
+配布物(Release)と**同じタグ**のリポジトリに、次のものを含めます。
+
+| 配布物の中身 | 対応ソース・手順 |
+|---|---|
+| `vmlinux.bin` / `bknl.bin`(Linux 6.12.112) | 本家のソース(kernel.org の `linux-6.12.112.tar.xz`)+ このリポジトリの `newkernel/overlay/`、`newkernel/patches/`、`nasne_defconfig`、`newkernel/build.sh` |
+| `xcode4drv.ko`(メディアエンジンのドライバ) | Sony Interactive Entertainment 公開の `AVDriver7GSP47.zip` + `newkernel/xc4patches/xcode4drv-6.12.patch` + `newkernel/xc4drv/build.sh`。取得は `scripts/fetch_gpl_sources.sh`(SHA-256 検証付き) |
+| BusyBox(インストーラー) | Debian 12 の `busybox` ソースパッケージ |
+| Dropbear(救援モード) | Dropbear 2025.88 + `newkernel/rescue/dropbear-rescue-pw.patch` |
+| `root12.img.gz` の Debian パッケージ | Debian 12 (bookworm) のソースパッケージ。パッケージ一覧は Release の `PACKAGES.txt` |
+
+ビルド手順は `scripts/release/build_dist.sh`(配布物一式のビルド)にまとめています。
+
+## 書面での提供について
+
+上記のうち、公開されているソースを入手できない場合は、Release のページか Issue でご連絡ください。配布物の対応ソースを提供します(提供の費用は実費のみです)。
+
+## 出典の明記
+
+- Sony Interactive Entertainment の公開ソース: `https://doc.dl.playstation.net/doc/nasne-oss/`(現在は `https://www.playstation.com/oss/` へリダイレクトされるが、ファイル本体は旧 URL で取得できる)。公開ページの記録: Wayback Machine。
+- 対象版: `AVDriver7GSP47`(`xcode4drv`)。
+- ソースの SHA-256 は `scripts/fetch_gpl_sources.sh` に記載。

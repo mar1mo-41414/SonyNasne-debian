@@ -12,6 +12,18 @@ SIE(旧SCE)製ネットワークレコーダー **nasne CECH-ZNR2J**(初期型�
 > (その場合はCH341A等のSPIライタで書き戻します)。対象は自分で所有する実機のみ。
 > このリポジトリには Sony の**ファームウェアやSPIフラッシュの内容は含まれません**。公式ファームはSonyの公開サーバから各自で入手してください。
 
+## 公式ファームのまま、Debian 12 へ変換する(`debian.dlm`・開発版)
+
+公式ファーム(v2.60)で動いている nasne に、**公式のアップデートの経路で `debian.dlm` を送る**だけで、Linux 6.12 + Debian 12 に変換します(SPI フラッシュの書き換えと、HDD の再構成を、nasne 自身が行います)。配布物は [Releases](../../releases) にあります。手順は **[docs/release/USER_GUIDE.md](docs/release/USER_GUIDE.md)** です。
+
+> ### ⚠️ 変換すると、HDD の公式データ(録画・設定)は**消えます。元には戻せません。**
+> p3(録画用の区画)は Debian のルートファイルシステムに作り直されます。**録画は、変換の前に公式の方法で救出してください。**
+> 付属の push ツールは、消去を承認する `--erase-recordings` を付けないと動きません。
+> 公式へ戻す場合は、**変換の前に取った SPI のバックアップ**が要ります([docs/16](docs/16_spi_backup_dlm.md))。
+> 開発版です。**自己責任**でお使いください。うまくいかないときは、本体背面の **IP Reset ボタンを押したまま電源を入れる**と救援モード(ssh)で起動します。
+
+配布物のビルド手順は `scripts/release/build_dist.sh`、対応ソースの入手方法は [docs/release/GPL_SOURCE_OFFER.md](docs/release/GPL_SOURCE_OFFER.md)、同梱物のライセンスは [docs/release/THIRD_PARTY_NOTICES.md](docs/release/THIRD_PARTY_NOTICES.md) です。
+
 ## どの手順書を読めばいい?
 
 **[docs/00_where_to_start.md](docs/00_where_to_start.md)**: 「何をしたいか」「どのバージョン(カーネル・Debian・本体のモデル)か」「何を入れたいか」「どこまで触るか」から、読む手順書を選べる振り分けリストです。

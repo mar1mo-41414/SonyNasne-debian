@@ -1,0 +1,23 @@
+#!/usr/bin/make -f
+export CC := mipsel-linux-gnu-gcc
+export CFLAGS := -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -O2 -ffreestanding -fno-tree-loop-distribute-patterns -fno-stack-protector -e __start
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(CC) $(CFLAGS) -o i2cx i2cx.c
+	$(CC) $(CFLAGS) -o mtdtool mtdtool.c
+	$(CC) $(CFLAGS) -o nasne-ledctl nasne_ledctl.c
+
+override_dh_auto_install:
+	install -D -m 0755 i2cx debian/nasne-tools/usr/local/sbin/i2cx
+	install -D -m 0755 mtdtool debian/nasne-tools/usr/local/sbin/mtdtool
+	install -D -m 0755 nasne-ledctl debian/nasne-tools/usr/local/sbin/nasne-ledctl
+	install -D -m 0755 nasne-report debian/nasne-tools/usr/local/sbin/nasne-report
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+override_dh_usrlocal:
+	:

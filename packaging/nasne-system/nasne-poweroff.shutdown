@@ -1,0 +1,8 @@
+#!/bin/sh
+# systemd-shutdown のフック(/usr/lib/systemd/system-shutdown/)。ファイルシステムを片付けて / を読み取り専用にした後、カーネルへ
+# poweroff/reboot を渡す直前に呼ばれる(引数 $1 = poweroff|halt|reboot|kexec)。sysvinit 版の a-nasne-poweroff(rc0.d の K スクリプト)に当たる。
+# 電源を実際に切るのは MCU で、a-nasne-poweroff の stop(HDD スタンバイ → 終了表示 → 起床タイマ → 電源断)をそのまま呼ぶ。reboot では何もしない。
+case "$1" in
+  poweroff|halt) [ -x /etc/init.d/a-nasne-poweroff ] && /etc/init.d/a-nasne-poweroff stop ;;
+esac
+exit 0

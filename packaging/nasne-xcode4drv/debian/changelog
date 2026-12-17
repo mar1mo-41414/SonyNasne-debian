@@ -1,0 +1,18 @@
+nasne-xcode4drv (1.1) nasne-bookworm; urgency=medium
+
+  * Rebuilt for the systemd-capable Nasnebian 6.12.112 kernel (cgroups,
+    namespaces, tmpfs ACL/xattr, autofs and IPv6 enabled; the struct layouts
+    differ from the previous kernel build). This module must be used only
+    with that kernel build: do not install it on an image that still runs the
+    previous (no-cgroups) kernel.
+  * preinst refuses to install on a running Nasnebian kernel without cgroups
+    (the previous kernel build), so an apt upgrade cannot break TV on an
+    image whose kernel has not been updated yet.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 18 Dec 2026 12:00:00 +0900
+
+nasne-xcode4drv (1.0) nasne-bookworm; urgency=medium
+
+  * Initial release: xcode4drv.ko (vermagic 6.12.112-nasne) with the boot-time loader init script and rc.xcode4 stub, packaged in the existing manual install layout (fixed path + insmod).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Thu, 12 Nov 2026 21:02:44 +0900

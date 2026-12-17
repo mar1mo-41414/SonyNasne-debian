@@ -1,0 +1,5 @@
+# nasne-status の設定 (状態ページ nasne-statusd)
+# 無効にするなら 0 を指定:
+#NASNE_STATUS_ENABLE=0
+# 状態ページのポート (既定 8302):
+#NASNE_STATUS_PORT=8302

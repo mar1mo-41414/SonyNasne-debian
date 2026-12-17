@@ -1,0 +1,33 @@
+nasne-system (1.2) nasne-bookworm; urgency=medium
+
+  * systemd support (the Nasnebian Debian 12 image now uses systemd as PID 1).
+    The sysvinit scripts are kept: systemd wraps them through its sysv
+    generator, and sysvinit systems keep working unchanged.
+  * New /usr/lib/systemd/system-shutdown/nasne-poweroff hook: on systemd the
+    rc0.d K script a-nasne-poweroff never runs (nothing starts it), so the
+    hook performs the final MCU power cut (and the optional wake timer) right
+    before the kernel poweroff.
+  * nasne-powerbtn: detect "reboot in progress" with systemctl list-jobs as well
+    as runlevel, so the stale power-button latch across a reboot is still
+    recognised under systemd (otherwise the machine would power itself off
+    right after a reboot).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 18 Dec 2026 12:00:00 +0900
+
+nasne-system (1.1) nasne-bookworm; urgency=medium
+
+  * Add nasne-time-sync, a resident service that re-runs the same
+    flock-serialised ntpdig step as the if-up hook every 10 minutes
+    (NASNE_TIME_SYNC_INTERVAL / NASNE_NTP_SERVER in the new
+    /etc/default/nasne-time). The nasne has no RTC and its clock drifts
+    seconds per hour while running (observed in issue #15), so the
+    interface-up one-shot sync was not enough for long uptimes.
+  * nasne-time if-up hook now also reads /etc/default/nasne-time.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 13 Nov 2026 07:19:59 +0900
+
+nasne-system (1.0) nasne-bookworm; urgency=medium
+
+  * Initial release: the essential resident services for Debian on nasne (MCU watchdog check, front LED daemon, status page daemon, power button and poweroff hooks, NTP if-up hook), packaged from the install_services12.sh layout.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Thu, 12 Nov 2026 21:02:44 +0900

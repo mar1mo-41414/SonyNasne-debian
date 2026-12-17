@@ -1,0 +1,149 @@
+--- a/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.h
++++ b/drivers/net/wireless/realtek/rtl8xxxu/rtl8xxxu.h
+@@ -1789,6 +1789,12 @@
+ #define RTL8XXXU_BC_MC_MACID1	1
+ #define RTL8XXXU_MAX_SEC_CAM_NUM	64
+ 
++union rtl8xxxu_usb_buf {
++	__le32 val32;
++	__le16 val16;
++	u8 val8;
++};
++
+ struct rtl8xxxu_priv {
+ 	struct ieee80211_hw *hw;
+ 	struct usb_device *udev;
+@@ -1881,11 +1887,7 @@
+ 	struct rtl8xxxu_firmware_header *fw_data;
+ 	size_t fw_size;
+ 	struct mutex usb_buf_mutex;
+-	union {
+-		__le32 val32;
+-		__le16 val16;
+-		u8 val8;
+-	} usb_buf;
++	union rtl8xxxu_usb_buf *usb_buf;
+ 	union {
+ 		u8 raw[EFUSE_MAP_LEN];
+ 		struct rtl8723au_efuse efuse8723;
+--- a/drivers/net/wireless/realtek/rtl8xxxu/core.c
++++ b/drivers/net/wireless/realtek/rtl8xxxu/core.c
+@@ -623,9 +623,9 @@
+ 	mutex_lock(&priv->usb_buf_mutex);
+ 	len = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+ 			      REALTEK_USB_CMD_REQ, REALTEK_USB_READ,
+-			      addr, 0, &priv->usb_buf.val8, sizeof(u8),
++			      addr, 0, &priv->usb_buf->val8, sizeof(u8),
+ 			      RTW_USB_CONTROL_MSG_TIMEOUT);
+-	data = priv->usb_buf.val8;
++	data = priv->usb_buf->val8;
+ 	mutex_unlock(&priv->usb_buf_mutex);
+ 
+ 	if (rtl8xxxu_debug & RTL8XXXU_DEBUG_REG_READ)
+@@ -646,9 +646,9 @@
+ 	mutex_lock(&priv->usb_buf_mutex);
+ 	len = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+ 			      REALTEK_USB_CMD_REQ, REALTEK_USB_READ,
+-			      addr, 0, &priv->usb_buf.val16, sizeof(u16),
++			      addr, 0, &priv->usb_buf->val16, sizeof(u16),
+ 			      RTW_USB_CONTROL_MSG_TIMEOUT);
+-	data = le16_to_cpu(priv->usb_buf.val16);
++	data = le16_to_cpu(priv->usb_buf->val16);
+ 	mutex_unlock(&priv->usb_buf_mutex);
+ 
+ 	if (rtl8xxxu_debug & RTL8XXXU_DEBUG_REG_READ)
+@@ -669,9 +669,9 @@
+ 	mutex_lock(&priv->usb_buf_mutex);
+ 	len = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+ 			      REALTEK_USB_CMD_REQ, REALTEK_USB_READ,
+-			      addr, 0, &priv->usb_buf.val32, sizeof(u32),
++			      addr, 0, &priv->usb_buf->val32, sizeof(u32),
+ 			      RTW_USB_CONTROL_MSG_TIMEOUT);
+-	data = le32_to_cpu(priv->usb_buf.val32);
++	data = le32_to_cpu(priv->usb_buf->val32);
+ 	mutex_unlock(&priv->usb_buf_mutex);
+ 
+ 	if (rtl8xxxu_debug & RTL8XXXU_DEBUG_REG_READ)
+@@ -689,10 +689,10 @@
+ 		addr |= 0x8000;
+ 
+ 	mutex_lock(&priv->usb_buf_mutex);
+-	priv->usb_buf.val8 = val;
++	priv->usb_buf->val8 = val;
+ 	ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
+ 			      REALTEK_USB_CMD_REQ, REALTEK_USB_WRITE,
+-			      addr, 0, &priv->usb_buf.val8, sizeof(u8),
++			      addr, 0, &priv->usb_buf->val8, sizeof(u8),
+ 			      RTW_USB_CONTROL_MSG_TIMEOUT);
+ 
+ 	mutex_unlock(&priv->usb_buf_mutex);
+@@ -712,10 +712,10 @@
+ 		addr |= 0x8000;
+ 
+ 	mutex_lock(&priv->usb_buf_mutex);
+-	priv->usb_buf.val16 = cpu_to_le16(val);
++	priv->usb_buf->val16 = cpu_to_le16(val);
+ 	ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
+ 			      REALTEK_USB_CMD_REQ, REALTEK_USB_WRITE,
+-			      addr, 0, &priv->usb_buf.val16, sizeof(u16),
++			      addr, 0, &priv->usb_buf->val16, sizeof(u16),
+ 			      RTW_USB_CONTROL_MSG_TIMEOUT);
+ 	mutex_unlock(&priv->usb_buf_mutex);
+ 
+@@ -734,10 +734,10 @@
+ 		addr |= 0x8000;
+ 
+ 	mutex_lock(&priv->usb_buf_mutex);
+-	priv->usb_buf.val32 = cpu_to_le32(val);
++	priv->usb_buf->val32 = cpu_to_le32(val);
+ 	ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
+ 			      REALTEK_USB_CMD_REQ, REALTEK_USB_WRITE,
+-			      addr, 0, &priv->usb_buf.val32, sizeof(u32),
++			      addr, 0, &priv->usb_buf->val32, sizeof(u32),
+ 			      RTW_USB_CONTROL_MSG_TIMEOUT);
+ 	mutex_unlock(&priv->usb_buf_mutex);
+ 
+@@ -7839,6 +7839,27 @@
+ 	priv->hw = hw;
+ 	priv->udev = udev;
+ 	priv->fops = (struct rtl8xxxu_fileops *)id->driver_info;
++
++	/*
++	 * The buffer handed to usb_control_msg() is DMA'd into by the
++	 * host controller, so it must not share a cacheline with data
++	 * the CPU writes around the transfer.  On DMA-noncoherent
++	 * systems the cache invalidate for the transfer discards dirty
++	 * lines wholesale; embedded in struct rtl8xxxu_priv the buffer
++	 * sat in the same line as usb_buf_mutex, and the mutex_init()
++	 * state could be thrown away before the first transfer,
++	 * corrupting the mutex (intermittent faults in mutex_unlock()
++	 * during probe).  Give the buffer its own cacheline-sized
++	 * allocation instead.
++	 */
++	priv->usb_buf = kmalloc(max(sizeof(*priv->usb_buf),
++				    (size_t)L1_CACHE_BYTES), GFP_KERNEL);
++	if (!priv->usb_buf) {
++		ret = -ENOMEM;
++		ieee80211_free_hw(hw);
++		goto err_put_dev;
++	}
++
+ 	mutex_init(&priv->usb_buf_mutex);
+ 	mutex_init(&priv->syson_indirect_access_mutex);
+ 	mutex_init(&priv->h2c_mutex);
+@@ -7976,6 +7997,7 @@
+ 	usb_set_intfdata(interface, NULL);
+ 
+ 	kfree(priv->fw_data);
++	kfree(priv->usb_buf);
+ 	mutex_destroy(&priv->usb_buf_mutex);
+ 	mutex_destroy(&priv->syson_indirect_access_mutex);
+ 	mutex_destroy(&priv->h2c_mutex);
+@@ -8006,6 +8028,7 @@
+ 	dev_info(&priv->udev->dev, "disconnecting\n");
+ 
+ 	kfree(priv->fw_data);
++	kfree(priv->usb_buf);
+ 	mutex_destroy(&priv->usb_buf_mutex);
+ 	mutex_destroy(&priv->syson_indirect_access_mutex);
+ 	mutex_destroy(&priv->h2c_mutex);

@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_installinit:
+	:
+
+override_dh_auto_install:
+	install -D -m 0755 nasne-mcu-wd.init debian/nasne-system/etc/init.d/nasne-mcu-wd
+	install -D -m 0755 mcui2c debian/nasne-system/usr/local/sbin/mcui2c
+	install -D -m 0755 nasne-led.init debian/nasne-system/etc/init.d/nasne-led
+	install -D -m 0755 nasne-ledd debian/nasne-system/usr/local/sbin/nasne-ledd
+	install -D -m 0755 nasne-status.init debian/nasne-system/etc/init.d/nasne-status
+	install -D -m 0755 nasne-statusd debian/nasne-system/usr/local/sbin/nasne-statusd
+	install -D -m 0755 nasne-powerbtn.init debian/nasne-system/etc/init.d/nasne-powerbtn
+	install -D -m 0755 a-nasne-poweroff.init debian/nasne-system/etc/init.d/a-nasne-poweroff
+	install -D -m 0755 nasne-time.ifup debian/nasne-system/etc/network/if-up.d/nasne-time
+	install -D -m 0755 nasne-time-sync.init debian/nasne-system/etc/init.d/nasne-time-sync
+	install -D -m 0755 nasne-timesyncd debian/nasne-system/usr/local/sbin/nasne-timesyncd
+	install -D -m 0644 default/nasne-led debian/nasne-system/etc/default/nasne-led
+	install -D -m 0644 default/nasne-status debian/nasne-system/etc/default/nasne-status
+	install -D -m 0644 default/nasne-time debian/nasne-system/etc/default/nasne-time
+
+	install -D -m 0755 nasne-poweroff.shutdown debian/nasne-system/usr/lib/systemd/system-shutdown/nasne-poweroff
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+override_dh_usrlocal:
+	:

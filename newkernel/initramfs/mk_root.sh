@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # initramfs のディレクトリ(busybox + /init スクリプト)を作る。busybox は Debian 12 の busybox-static(mipsel)。
-#   使い方: mk_root.sh <出力ディレクトリ> [boot|c]   boot=busybox なしの本番用 init(init_boot.c)、c=最小の確認用 init(init.c)、省略=busybox+init.sh(デバッグ用)
+#   使い方: mk_root.sh <出力ディレクトリ> [boot|conv|c]   boot=busybox なしの本番用 init(init_boot.c)、conv=変換用(init_boot_conv.c。root.img が無ければ外部 miniroot-init→sys2 の順に試す。完全自作 debian.dlm 用)、c=最小の確認用 init(init.c)、省略=busybox+init.sh(デバッグ用)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${1:?出力ディレクトリ}"
+if [ "${2:-}" = "conv" ]; then   # 変換用: init_boot_conv.c(設計 §7)。dev/proc/sys/p3/newroot と、外部 miniroot の置き場 sbin を用意する
+  rm -rf "$OUT"; mkdir -p "$OUT"/{dev,proc,sys,p3,newroot,sbin}
+  mipsel-linux-gnu-gcc -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -Os -fno-builtin -e __start -o "$OUT/init" "$HERE/init_boot_conv.c"
+  # 自前 miniroot の本体(nminit)を組込みで /sbin/miniroot-init に置く(R8 の解、docs/claude/2026-12-18-bknl-rescue-replacement-plan.md)。
+  # E34 でローダーは 6.12 へ外部 initrd(rd_*)を渡さないため、外部経由ではなく組込みにして、分岐 1.5 から exec させる。
+  # MINIROOT_INIT=<nminit のパス>(scripts/miniroot/build.sh の出力)。指定なしなら入れない(従来どおり)
+  if [ -n "${MINIROOT_INIT:-}" ]; then
+    install -m 755 "$MINIROOT_INIT" "$OUT/sbin/miniroot-init"
+  fi
+  echo "initramfs(conv): $OUT ($(du -sh "$OUT" | cut -f1))"; exit 0
+fi
 if [ "${2:-}" = "boot" ]; then   # 本番用: busybox なしの小さな init(約4KB)だけ
   rm -rf "$OUT"; mkdir -p "$OUT"/{dev,proc,sys,p3,newroot}
   mipsel-linux-gnu-gcc -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -Os -fno-builtin -e __start -o "$OUT/init" "$HERE/init_boot.c"

@@ -5,6 +5,7 @@
 #   前提: newkernel/build.sh でカーネルを作ってあること(MODULES=y、modules_prepare 済み、Module.symvers あり)
 #   できるもの: newkernel/out/xcode4drv.ko
 #   環境変数: XC_EXTRA(ccflags に足す定義。例 -DDEBUG_LINUX でドライバの診断出力)
+#             XC_RELEASE=1(Release の nasne-xcode4drv 1.1 と同じソースで作る。newkernel/xc4patches/release/ のパッチと xc_compat.h を使う)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 KOUT="${1:-$HERE/out/new}"
@@ -16,10 +17,19 @@ SUB=xc4drv/xcodedriver_src/Kernel_Src
 if [ ! -d "$W/$SUB/kdrv" ]; then
   rm -rf "$W"; mkdir -p "$W"
   ( cd "$W" && unzip -oq "$ZIP" 'xc4drv/xcodedriver_src/*' && cd xc4drv/xcodedriver_src && tar xjf XC4_AVDriver_Src_20140709.tar.bz2 )
-  patch -p1 -s -d "$W/$SUB" < "$HERE/xc4patches/xcode4drv-6.12.patch"
+  if [ "${XC_RELEASE:-0}" = 1 ]; then
+    patch -p1 -s -d "$W/$SUB" < "$HERE/xc4patches/release/xcode4drv-6.12-nasnebian-1.1.patch"
+  else
+    patch -p1 -s -d "$W/$SUB" < "$HERE/xc4patches/xcode4drv-6.12.patch"
+  fi
+fi
+COMPAT_DIR="$HERE/xc4drv"
+if [ "${XC_RELEASE:-0}" = 1 ]; then
+  COMPAT_DIR="$W/compat"; rm -rf "$COMPAT_DIR"; mkdir -p "$COMPAT_DIR"
+  cp "$HERE"/xc4drv/* "$COMPAT_DIR"/; cp "$HERE/xc4patches/release/xc_compat.h" "$COMPAT_DIR/xc_compat.h"
 fi
 K="$W/$SUB/kdrv"
-sed "s#@XC_COMPAT_DIR@#$HERE/xc4drv#; s#@XC_EXTRA@#${XC_EXTRA:-}#" "$HERE/xc4drv/Kbuild.in" > "$K/Kbuild"
+sed "s#@XC_COMPAT_DIR@#$COMPAT_DIR#; s#@XC_EXTRA@#${XC_EXTRA:-}#" "$HERE/xc4drv/Kbuild.in" > "$K/Kbuild"
 # モジュールのビルドに要る生成物(scripts/module.lds など)。カーネル本体のビルド(vmlinux)だけでは作られない
 make -C "$KSRC" O="$KOUT" ARCH=mips CROSS_COMPILE=mipsel-linux-gnu- -j"$(nproc)" modules_prepare >/dev/null
 [ -f "$KOUT/Module.symvers" ] || make -C "$KSRC" O="$KOUT" ARCH=mips CROSS_COMPILE=mipsel-linux-gnu- -j"$(nproc)" modules >/dev/null

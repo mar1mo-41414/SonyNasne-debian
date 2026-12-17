@@ -70,31 +70,26 @@ void __init prom_init(void)
 	if (xc_rd(XC_ETH_DUMMY_REG) == XC_BOOT_MAGIC && fw_arg0 && fw_arg0 < 64) {
 		int argc = (int)fw_arg0, i;
 		char **argv = (char **)fw_arg1;
-		char *c = arcs_cmdline;
 
-		arcs_cmdline[0] = '\0';
+		/*
+		 * E34(2026-12-07): arcs_cmdline は一切書き換えない(以前は
+		 * ここで丸ごと上書きしていた)。DT(nasne.dts chosen/bootargs)
+		 * には ip=…(固定IP)・netconsole=…・rdinit=/init・
+		 * print-fatal-signals=1 が焼き込まれているが、arcs_cmdline を
+		 * 空でなくしてしまうと標準のMIPSブート列(DT bootargsより
+		 * firmwareのcmdlineを優先)でこれらが丸ごと消え、ネットワーク
+		 * 設定もnetconsoleも一切立たなくなる。これはkexec経由(この
+		 * 分岐自体を通らない)では一度も発生せず、chainloaderからの
+		 * 直接ジャンプ(真コールド)を初めて実行した2026-12-07に発覚した。
+		 * 4段目は「root=/dev/sda2 rw ethaddr=<MAC> rd_start=… rd_size=…」
+		 * を渡すが、root=/rd_start=/rd_size= はもう使わない
+		 * (rd_size はchainloader側で常に0になる、E34)。ethaddr=だけを
+		 * 拾って別変数に保存する */
 		for (i = 0; i < argc; i++) {
 			const char *a = argv[i];
-			size_t n = strlen(a);
 
-			/*
-			 * 4段目ブートは「root=/dev/sda2 rw ethaddr=<MAC> rd_start=0x81400000 rd_size=…」を渡す。
-			 * rd_start/rd_size は Sony の miniroot(外部 ramdisk)を指す。使うと、内蔵 initramfs の /init が
-			 * miniroot の /init で上書きされるので捨てる。root= も使わない(initramfs が決める)。ethaddr= は拾う。
-			 */
-			if (!strncmp(a, "ethaddr=", 8)) {
+			if (!strncmp(a, "ethaddr=", 8))
 				xcode_parse_ethaddr(a + 8);
-				continue;
-			}
-			if (!strncmp(a, "rd_start=", 9) || !strncmp(a, "rd_size=", 8) || !strncmp(a, "root=", 5))
-				continue;
-			if ((c - arcs_cmdline) + n + 2 >= COMMAND_LINE_SIZE)
-				break;
-			if (c != arcs_cmdline)
-				*c++ = ' ';
-			memcpy(c, a, n);
-			c += n;
 		}
-		*c = '\0';
 	}
 }

@@ -1,0 +1,7 @@
+# nasne-led の設定 (前面 LED の常駐プロセス nasne-ledd)
+# 無効にするなら 0 を指定:
+#NASNE_LED_ENABLE=0
+# ポーリング間隔 (秒。既定 0.5):
+#NASNE_LED_POLL=0.5
+# 状態ページが異常を報告している間 PWR LED を赤にする機能を無効にするなら 0:
+#NASNE_LED_PWR_WARN=0

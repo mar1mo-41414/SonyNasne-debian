@@ -1,0 +1,29 @@
+--- a/arch/mips/kernel/relocate_kernel.S
++++ b/arch/mips/kernel/relocate_kernel.S
+@@ -95,6 +95,26 @@
+ #else
+ 	sync
+ #endif
++#ifdef CONFIG_MIPS_XCODE
++	/*
++	 * ViXS XCode(Sony nasne): コピー先は D キャッシュ上で dirty のまま、I キャッシュには旧カーネルの命令が残る。
++	 * 新しいイメージへ飛ぶ前に、D は writeback+invalidate、I は invalidate を、index 操作で全域に行う
++	 * (74Kc: 64KB・4-way・ライン 32B)。さらに、SoC の先読みバッファ(PFB。PROC5_PFB_INVALID_ALL = 0xB5B0 + 0x...)を
++	 * 全無効化する(値と手順はベンダーのカーネルと同じ)。
++	 */
++	li		t0, 0x80000000
++	li		t1, 0x80010000
++1:	cache		0x01, 0(t0)		/* Index_Writeback_Inv_D */
++	cache		0x00, 0(t0)		/* Index_Invalidate_I */
++	addiu		t0, t0, 32
++	bne		t0, t1, 1b
++	sync
++	li		t0, 0xbfffb5b0
++	li		t1, 0x10052006
++	sw		t1, 0(t0)
++	lw		t1, 0(t0)
++	sync
++#endif
+ 	/* jump to kexec_start_address */
+ 	j		s1
+ 	END(relocate_new_kernel)

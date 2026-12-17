@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+	update-rc.d -f nasne-mcu-wd remove >/dev/null || true
+	update-rc.d -f nasne-status remove >/dev/null || true
+	update-rc.d -f nasne-led remove >/dev/null || true
+	update-rc.d -f nasne-time-sync remove >/dev/null || true
+	update-rc.d -f nasne-powerbtn remove >/dev/null || true
+	update-rc.d -f a-nasne-poweroff remove >/dev/null || true
+fi
+#DEBHELPER#
+exit 0

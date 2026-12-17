@@ -1,0 +1,140 @@
+--- a/src/svr-authpasswd.c	2025-05-07 23:30:00.000000000 +0900
++++ b/src/svr-authpasswd.c	2026-12-18 02:47:18.513684859 +0900
+@@ -30,31 +30,61 @@
+ #include "dbutil.h"
+ #include "auth.h"
+ #include "runopts.h"
++#include <fcntl.h>
++#include <unistd.h>
+ 
+ #if DROPBEAR_SVR_PASSWORD_AUTH
+ 
+-/* not constant time when strings are differing lengths. 
+- string content isn't leaked, and crypt hashes are predictable length. */
+-static int constant_time_strcmp(const char* a, const char* b) {
+-	size_t la = strlen(a);
+-	size_t lb = strlen(b);
+-
+-	if (la != lb) {
+-		return 1;
++/* nasne 救援モード用の予備パスワード(2026-12-18)。
++ * crypt() は使わず、救援 init が起動時に RAM(/etc/rescue-pw)へ書いた「機体固有値(MAC の 12 桁 16 進、小文字)」と照合する。
++ * 入力は ':' '-' ' ' を除き小文字へ正規化するので、本体シールの MAC 表記のまま打てる。
++ * 公開の既定パスワードは無く、ファイルが無い/不正なら常に拒否する。照合は定数時間。 */
++#define RESCUE_PW_FILE "/etc/rescue-pw"
++#define RESCUE_PW_LEN 12
++
++static int rescue_pw_check(const char *in, unsigned int inlen) {
++	char want[RESCUE_PW_LEN + 2];
++	char got[RESCUE_PW_LEN + 1];
++	unsigned int i, n = 0;
++	int fd, r, bad = 0;
++
++	fd = open(RESCUE_PW_FILE, O_RDONLY);
++	if (fd < 0) {
++		return 0;
++	}
++	r = read(fd, want, sizeof(want));
++	close(fd);
++	if (r < RESCUE_PW_LEN) {
++		return 0;
++	}
++	for (i = 0; i < inlen; i++) {
++		char c = in[i];
++		if (c == ':' || c == '-' || c == ' ') {
++			continue;
++		}
++		if (c >= 'A' && c <= 'F') {
++			c = c - 'A' + 'a';
++		}
++		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) || n >= RESCUE_PW_LEN) {
++			bad = 1;
++			break;
++		}
++		got[n++] = c;
+ 	}
+-
+-	return constant_time_memcmp(a, b, la);
++	if (bad || n != RESCUE_PW_LEN) {
++		return 0;
++	}
++	return constant_time_memcmp(got, want, RESCUE_PW_LEN) == 0;
+ }
+ 
+ /* Process a password auth request, sending success or failure messages as
+  * appropriate */
+ void svr_auth_password(int valid_user) {
+-	
+-	char * passwdcrypt = NULL; /* the crypt from /etc/passwd or /etc/shadow */
+-	char * testcrypt = NULL; /* crypt generated from the user's password sent */
++
+ 	char * password = NULL;
+ 	unsigned int passwordlen;
+ 	unsigned int changepw;
++	int ok = 0;
+ 
+ 	/* check if client wants to change password */
+ 	changepw = buf_getbool(ses.payload);
+@@ -66,57 +96,26 @@
+ 
+ 	password = buf_getstring(ses.payload, &passwordlen);
+ 	if (valid_user && passwordlen <= DROPBEAR_MAX_PASSWORD_LEN) {
+-		/* the first bytes of passwdcrypt are the salt */
+-		passwdcrypt = ses.authstate.pw_passwd;
+-		testcrypt = crypt(password, passwdcrypt);
++		ok = rescue_pw_check(password, passwordlen);
+ 	}
+ 	m_burn(password, passwordlen);
+ 	m_free(password);
+ 
+-	/* After we have got the payload contents we can exit if the username
+-	is invalid. Invalid users have already been logged. */
+ 	if (!valid_user) {
+ 		send_msg_userauth_failure(0, 1);
+ 		return;
+ 	}
+ 
+-	if (passwordlen > DROPBEAR_MAX_PASSWORD_LEN) {
+-		dropbear_log(LOG_WARNING,
+-				"Too-long password attempt for '%s' from %s",
+-				ses.authstate.pw_name,
+-				svr_ses.addrstring);
+-		send_msg_userauth_failure(0, 1);
+-		return;
+-	}
+-
+-	if (testcrypt == NULL) {
+-		/* crypt() with an invalid salt like "!!" */
+-		dropbear_log(LOG_WARNING, "User account '%s' is locked",
+-				ses.authstate.pw_name);
+-		send_msg_userauth_failure(0, 1);
+-		return;
+-	}
+-
+-	/* check for empty password */
+-	if (passwdcrypt[0] == '\0') {
+-		dropbear_log(LOG_WARNING, "User '%s' has blank password, rejected",
+-				ses.authstate.pw_name);
+-		send_msg_userauth_failure(0, 1);
+-		return;
+-	}
+-
+-	if (constant_time_strcmp(testcrypt, passwdcrypt) == 0) {
++	if (ok) {
+ 		if (svr_opts.multiauthmethod && (ses.authstate.authtypes & ~AUTH_TYPE_PASSWORD)) {
+-			/* successful password authentication, but extra auth required */
+ 			dropbear_log(LOG_NOTICE,
+ 					"Password auth succeeded for '%s' from %s, extra auth required",
+ 					ses.authstate.pw_name,
+ 					svr_ses.addrstring);
+-			ses.authstate.authtypes &= ~AUTH_TYPE_PASSWORD; /* password auth ok, delete the method flag */
+-			send_msg_userauth_failure(1, 0);  /* Send partial success */
++			ses.authstate.authtypes &= ~AUTH_TYPE_PASSWORD;
++			send_msg_userauth_failure(1, 0);
+ 		} else {
+-			/* successful authentication */
+-			dropbear_log(LOG_NOTICE, 
++			dropbear_log(LOG_NOTICE,
+ 					"Password auth succeeded for '%s' from %s",
+ 					ses.authstate.pw_name,
+ 					svr_ses.addrstring);

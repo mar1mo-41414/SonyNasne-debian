@@ -2,7 +2,9 @@
 """
 nasne_push.py — 公式 FW アップデート経路 (webapi 64210) で .dlm を機体に適用するツール
 
-方式の全体像・前提・エラーコード表は docs/25_official_update_push.md を参照。
+開発側専用ツール (公開しない)。方式の調査・実験記録は
+docs/claude/2026-11-10-dlm-official-update-survey.md、設計は
+docs/claude/2026-11-11-push-tool-design.md を参照。
 
 できること:
   inspect  .dlm / KRST パッケージのオフライン検査
@@ -11,6 +13,16 @@ nasne_push.py — 公式 FW アップデート経路 (webapi 64210) で .dlm を
   push     検査 → 機体の現行バージョン取得と比較 (版ゲート事前チェック) →
            ファイル配信 (HTTP サーブ) → updateFileDownload 送信 →
            updateProgressGet 監視 → 再起動後の版表示で成否判定
+           完全自作 debian.dlm (設計 docs/claude/2026-11-12-debian-dlm-
+           from-scratch-design.md) 向けには次も行える:
+             --stamp          push 時にスタンプ (scripts/fromscratch/
+                              stamp.py の stamp_package を呼ぶ。ベース
+                              URL とペイロードの SHA-256 を刻んでから投げる)
+             --payload-dir    ペイロード (vmlinux.bin / root12.img.gz) を
+                              HTTP (インストーラ用、Range 対応) と TFTP
+                              (チェーンローダー用) で配信する
+  serve    ペイロード配信専用サーバー (HTTP + TFTP) を起動し続ける。
+           初回ブート完了までツールを生かしておく用途 (設計 §8.4)。
 
 安全弁:
   - --yes を付けない限り送信しない (付けなければドライラン: 検査と計画表示のみ)。
@@ -33,9 +45,11 @@ import hashlib
 import http.server
 import importlib.util
 import json
+import re
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -62,6 +76,24 @@ def _load_blowfish():
     raise RuntimeError(
         "dlm_crypto.py が見つかりません (scripts/push/ の親に dlm_crypto.py がある構成が必要です)"
     )
+
+
+def _load_stamp_module():
+    """scripts/fromscratch/stamp.py を読み込む (スタンプ実装の単一の出所)。
+
+    stamp.py 側が自身の位置から seg.py / dlm_crypto.py を sys.path へ
+    繋ぐため、ここではファイルパスで読み込むだけでよい。
+    """
+    here = Path(__file__).resolve()
+    cand = here.parent.parent / "fromscratch" / "stamp.py"
+    if not cand.exists():
+        raise RuntimeError(
+            "stamp.py が見つかりません (scripts/fromscratch/stamp.py がある構成が必要です)"
+        )
+    spec = importlib.util.spec_from_file_location("nasne_stamp", cand)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 # ---------------------------------------------------------------- 検査 (inspect)
@@ -324,19 +356,246 @@ def detect_serve_ip(target_ip: str) -> str:
         s.close()
 
 
+# ---------------------------------------------------------------- ペイロード配信 (HTTP)
+
+class _PayloadHandler(http.server.BaseHTTPRequestHandler):
+    """配信フォルダ内の複数ファイルを名前で配るハンドラ。
+
+    インストーラ (scripts/installer/installer.sh) が root12.img.gz を
+    `wget -c` で再開可能に取得するため、Range リクエストに対応する。
+    """
+    files: dict = {}          # "/<name>" -> Path
+    counts: dict = {}         # name -> 完了した GET の回数
+
+    def _serve(self, head_only: bool):
+        parsed = urllib.parse.urlparse(self.path)
+        target = self.files.get(urllib.parse.unquote(parsed.path))
+        if target is None or not target.is_file():
+            self.send_error(404)
+            return
+        size = target.stat().st_size
+        start, end, status = 0, size - 1, 200
+        range_hdr = self.headers.get("Range")
+        if range_hdr:
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", range_hdr.strip())
+            ok = False
+            if m:
+                a, b = m.group(1), m.group(2)
+                if a == "" and b != "":            # 末尾 N バイト
+                    n = int(b)
+                    if n > 0:
+                        start, end, ok = max(0, size - n), size - 1, True
+                elif a != "":
+                    start = int(a)
+                    end = int(b) if b != "" else size - 1
+                    ok = start < size and end >= start
+                    end = min(end, size - 1)
+            if not ok:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status = 206
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if head_only:
+            return
+        try:
+            with open(target, "rb") as f:
+                f.seek(start)
+                remain = length
+                while remain > 0:
+                    chunk = f.read(min(1024 * 1024, remain))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remain -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            return  # 取得側が切った。中断として数えない
+        name = target.name
+        self.counts[name] = self.counts.get(name, 0) + 1
+
+    def do_GET(self):
+        self._serve(False)
+
+    def do_HEAD(self):
+        self._serve(True)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def start_payload_server(files: dict, bind_ip: str, port: int):
+    """files = {ファイル名: Path} を HTTP で配る。戻り値 (httpd, thread, counts)。"""
+    counts = {name: 0 for name in files}
+    handler = type(
+        "PayloadHandler", (_PayloadHandler,),
+        {
+            "files": {"/" + name: Path(p) for name, p in files.items()},
+            "counts": counts,
+        },
+    )
+    httpd = http.server.ThreadingHTTPServer((bind_ip, port), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd, thread, counts
+
+
+# ---------------------------------------------------------------- TFTP 応答
+
+TFTP_BLOCK_SIZE = 512
+_TFTP_OP_RRQ, _TFTP_OP_DATA, _TFTP_OP_ACK, _TFTP_OP_ERROR = 1, 3, 4, 5
+
+
+class TftpServer:
+    """読み取り専用の最小 TFTP サーバー (RFC 1350、オプション交渉なし)。
+
+    相手はチェーンローダー (scripts/chainloader/netboot.c) のクライアント
+    で、その契約に合わせてある:
+      - RRQ はファイル名 "vmlinux.bin" + モード "octet" のみで、オプション
+        (blksize/tsize 等) を一切付けない → こちらも素の RFC 1350 で返す
+      - サーバーは RRQ の受けポート (69) とは別のポート (TID) から DATA を
+        返し、クライアントはそのポートだけを相手にする
+      - ブロックは 512 バイト固定。最終ブロックは 512 未満で、ファイル
+        サイズが 512 の倍数の場合は 0 バイトの最終ブロックが要る
+      - クライアントは受信タイムアウト時に最後の ACK を再送して粘るため、
+        ACK 待ちはそれより長く取る (既定 5 秒 × 5 回)
+    """
+
+    def __init__(self, files: dict, bind_ip: str = "0.0.0.0", port: int = 69,
+                 timeout: float = 5.0, retries: int = 5):
+        self.files = {name: Path(p) for name, p in files.items()}
+        self.bind_ip = bind_ip
+        self.port = port
+        self.timeout = timeout
+        self.retries = retries
+        self.state = {"requests": 0, "completed": 0, "failed": 0,
+                      "bytes": 0, "last_error": None}
+        self._sock = None
+        self._thread = None
+        self._stop = False
+
+    def start(self):
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind((self.bind_ip, self.port))
+        self._sock.settimeout(0.5)
+        self._stop = False
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop = True
+        if self._sock is not None:
+            self._sock.close()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    def _loop(self):
+        while not self._stop:
+            try:
+                data, addr = self._sock.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            if len(data) < 4 or ((data[0] << 8) | data[1]) != _TFTP_OP_RRQ:
+                continue  # RRQ 以外 (WRQ 等) は受けない
+            try:
+                rest = data[2:]
+                z1 = rest.index(0)
+                filename = rest[:z1].decode("ascii")
+                z2 = rest.index(0, z1 + 1)
+                mode = rest[z1 + 1:z2].decode("ascii").lower()
+            except (ValueError, UnicodeDecodeError):
+                continue
+            self.state["requests"] += 1
+            threading.Thread(target=self._transfer,
+                             args=(addr, filename, mode), daemon=True).start()
+
+    def _send_error(self, sock, addr, code: int, msg: str):
+        pkt = struct.pack(">HH", _TFTP_OP_ERROR, code) \
+            + msg.encode("ascii", "replace") + b"\x00"
+        try:
+            sock.sendto(pkt, addr)
+        except OSError:
+            pass
+
+    def _send_block(self, sock, addr, blk: int, chunk: bytes) -> bool:
+        """DATA ブロックを送り、対応する ACK を待つ。成功で True。"""
+        pkt = struct.pack(">HH", _TFTP_OP_DATA, blk) + chunk
+        for _ in range(self.retries):
+            try:
+                sock.sendto(pkt, addr)
+            except OSError:
+                return False
+            deadline = time.time() + self.timeout
+            while time.time() < deadline:
+                sock.settimeout(max(0.05, deadline - time.time()))
+                try:
+                    data, src = sock.recvfrom(2048)
+                except socket.timeout:
+                    break
+                except OSError:
+                    return False
+                if src != addr or len(data) < 4:
+                    continue
+                op = (data[0] << 8) | data[1]
+                if op == _TFTP_OP_ERROR:
+                    return False
+                if op == _TFTP_OP_ACK and ((data[2] << 8) | data[3]) == blk:
+                    return True
+                # 旧ブロックへの ACK 等は無視して待ち続ける (二重送信の抑制)
+        return False
+
+    def _transfer(self, addr, filename: str, mode: str):
+        tsock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            tsock.bind((self.bind_ip, 0))  # この転送の TID ポート
+            path = self.files.get(filename)
+            if path is None:
+                self._send_error(tsock, addr, 1, "File not found")
+                self.state["failed"] += 1
+                self.state["last_error"] = f"{filename}: 無いファイルへの RRQ"
+                return
+            if mode != "octet":
+                self._send_error(tsock, addr, 0, "octet mode only")
+                self.state["failed"] += 1
+                self.state["last_error"] = f"{filename}: モード {mode!r} は非対応"
+                return
+            blk = 1
+            with open(path, "rb") as f:
+                while True:
+                    chunk = f.read(TFTP_BLOCK_SIZE)
+                    if not self._send_block(tsock, addr, blk, chunk):
+                        self.state["failed"] += 1
+                        self.state["last_error"] = \
+                            f"{filename}: block {blk} の ACK タイムアウト"
+                        return
+                    self.state["bytes"] += len(chunk)
+                    blk += 1
+                    if len(chunk) < TFTP_BLOCK_SIZE:
+                        break  # 最終ブロック (512 の倍数なら 0 バイトがここに来る)
+            self.state["completed"] += 1
+        except OSError as e:
+            self.state["failed"] += 1
+            self.state["last_error"] = f"{filename}: {e}"
+        finally:
+            tsock.close()
+
+
 # ---------------------------------------------------------------- 監視
 
 REASON_HINTS = {
     0: "正常",
-    1: "適用段: ヘッダ検査 (areaheadCheck) の失敗",
-    2: "適用段: データ部の CRC32 不一致 (ファイル破損・転送異常の可能性)",
-    3: "適用段: ファイル終端処理の異常",
-    4: "適用段: sys1 への書出し失敗 (主因は空き容量不足。退避コピー + 新規書込みのピークが空きを超えた)",
-    5: "ダウンロード段: ネットワークエラー (bad address / No route to host / Connection timed out)",
-    6: "ダウンロード段: 機体の状態変化による中断",
-    7: "ダウンロード段: 時間超過で取得を打ち切った",
-    8: "版ゲート (現行より新しくない .dlm は同版・旧版とも却下される。forcedUpdate でも回避できない)。"
-       "ただし他の適用段・ダウンロード段の失敗も reason 8 に合流する",
+    8: "版ゲート (現行より新しくない .dlm は同版・旧版とも却下される。forcedUpdate でも回避できない)",
 }
 
 
@@ -352,7 +611,7 @@ def watch_and_judge(base: str, target_display: str, pre_progress: dict,
 
     判定の根拠は進捗 API だけにしない。送信前の updateProgressGet には
     前回試行の最終状態が残留し得るうえ、再起動直前はポーリング間隔の間で
-    status=0 / 100% の終端サンプルを取り逃すことがある (実機で確認済みの事例)。
+    status=0 / 100% の終端サンプルを取り逃すことがある (v3.69 の実機事例)。
     そこで、処理中を見た後・高進捗率・API 無応答からの復帰といった終盤の
     兆候では softwareVersionGet も併せて確認し、現行版が対象版に到達して
     いて backdatedVersion が対象版でなければ、それを適用成功の終端証拠
@@ -489,13 +748,181 @@ def confirm_version(base: str, target_display: str, timeout_s: float,
 
 # ---------------------------------------------------------------- CLI
 
+def _sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_serve(args) -> int:
+    """ペイロード配信専用サーバー (HTTP + TFTP) を起動し続ける。
+
+    初回ブート (ローダーの TFTP 取得 → インストーラの HTTP 取得) が
+    終わるまでツールを生かしておくためのモード (設計 §8.4 の運用要件)。
+    Ctrl+C で止める。
+    """
+    d = Path(args.payload_dir)
+    if not d.is_dir():
+        print(f"ペイロードフォルダがありません: {d}", file=sys.stderr)
+        return 1
+    files = {p.name: p for p in sorted(d.iterdir()) if p.is_file()}
+    if not files:
+        print(f"配信するファイルがありません: {d}", file=sys.stderr)
+        return 1
+    print("== ペイロード配信 ==", flush=True)
+    for name, p in files.items():
+        print(f"  {name}: {p.stat().st_size} バイト, SHA-256 {_sha256_of(p)}", flush=True)
+    httpd, _t, counts = start_payload_server(files, args.bind, args.port)
+    print(f"HTTP: http://{args.bind}:{args.port}/<ファイル名>", flush=True)
+    tftp = None
+    if not args.no_tftp:
+        tftp = TftpServer(files, bind_ip=args.bind, port=args.tftp_port)
+        try:
+            tftp.start()
+            print(f"TFTP: UDP {args.tftp_port} (ファイル名で RRQ、octet のみ)", flush=True)
+        except OSError as e:
+            print(f"TFTP を起動できませんでした ({e})。"
+                  "UDP 69 は特権ポートです(Linux / macOS は sudo、Windows は管理者として実行)。"
+                  "ローダーがカーネルを取るのに必須なので、中止します。(不要なときだけ --no-tftp)",
+                  file=sys.stderr)
+            httpd.shutdown()
+            return 1
+    print("配信中です。止めるには Ctrl+C。", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        print("\n停止します。")
+    finally:
+        if tftp is not None:
+            print(f"TFTP 状態: {tftp.state}")
+            tftp.stop()
+        print(f"ペイロード HTTP 取得回数: {counts}")
+        httpd.shutdown()
+    return 0
+
+
 def cmd_inspect(args) -> int:
     res = inspect_package(Path(args.file))
     print_inspection(res)
     return 0 if res["ok"] else 2
 
 
+def collect_payload_files(args) -> dict:
+    """配信対象のペイロード {名前: Path} を集める。
+
+    --payload-dir 内の通常ファイルを全て対象にし、--kernel / --rootimg の
+    明示指定があれば同名で上書きする。何も指定が無ければ空 dict。
+    """
+    files = {}
+    if getattr(args, "payload_dir", None):
+        d = Path(args.payload_dir)
+        if not d.is_dir():
+            raise RuntimeError(f"ペイロードフォルダがありません: {d}")
+        for p in sorted(d.iterdir()):
+            if p.is_file():
+                files[p.name] = p
+    for opt in ("kernel", "rootimg", "bknl"):
+        v = getattr(args, opt, None)
+        if v:
+            p = Path(v)
+            if not p.is_file():
+                raise RuntimeError(f"ペイロードファイルがありません: {p}")
+            files[p.name] = p
+    return files
+
+
 def cmd_push(args) -> int:
+    """--stamp 指定時はスタンプ済みコピーを作ってから本体へ渡す。
+
+    スタンプ実装は scripts/fromscratch/stamp.py の stamp_package が唯一の
+    実装で、ここでは引数の解決 (ペイロードの既定パス、ベース URL の導出)
+    だけを行う。--stamp が無ければ従来どおり素通しする。
+    """
+    if not getattr(args, "stamp", False):
+        return _cmd_push_body(args)
+
+    file_path = Path(args.file)
+    if not file_path.exists():
+        print(f"ファイルがありません: {file_path}", file=sys.stderr)
+        return 1
+    # ペイロードの解決: 明示指定 > --payload-dir 内の既定名
+    kernel = Path(args.kernel) if args.kernel else None
+    rootimg = Path(args.rootimg) if args.rootimg else None
+    if args.payload_dir:
+        d = Path(args.payload_dir)
+        kernel = kernel or d / "vmlinux.bin"
+        rootimg = rootimg or d / "root12.img.gz"
+    if kernel is None or rootimg is None:
+        print("スタンプには --kernel と --rootimg (または --payload-dir) が必要です。",
+              file=sys.stderr)
+        return 1
+    for p, label in ((kernel, "カーネル"), (rootimg, "root12.img.gz")):
+        if not p.is_file():
+            print(f"{label} のペイロードファイルがありません: {p}", file=sys.stderr)
+            return 1
+    args.kernel, args.rootimg = str(kernel), str(rootimg)
+    # BKNL 救援セグメント(任意): 明示指定 > --payload-dir 内の bknl.bin。あればインストーラが BKNL へ書く
+    bknl = Path(args.bknl) if getattr(args, "bknl", None) else None
+    if bknl is None and args.payload_dir and (Path(args.payload_dir) / "bknl.bin").is_file():
+        bknl = Path(args.payload_dir) / "bknl.bin"
+    if bknl is not None and not bknl.is_file():
+        print(f"BKNL のペイロードファイルがありません: {bknl}", file=sys.stderr)
+        return 1
+    if bknl is None:
+        print("注意: bknl.bin がありません。BKNL は置き換えず、公式カーネルのまま残ります。", file=sys.stderr)
+
+    if not getattr(args, "erase_recordings", False):
+        print("エラー: このインストールは、nasne の HDD の p3(録画データと公式の設定)を全部消して Debian にします。\n"
+              "  消えた録画は復元できません。必要な録画は、先に救出してバックアップしてください。\n"
+              "  理解したうえで続けるなら --erase-recordings を付けて、もう一度実行してください。",
+              file=sys.stderr)
+        return 1
+    serve_ip = args.serve_ip or detect_serve_ip(args.host)
+    base_url = args.stamp_base_url or f"http://{serve_ip}:{args.payload_port}/"
+    static = {}
+    if args.static_ip:
+        static = {"static_ip": args.static_ip, "static_mask": args.static_mask,
+                  "static_gw": args.static_gw, "static_server": args.static_server}
+
+    print("== スタンプ (push 時) ==")
+    print(f"ベース URL : {base_url}")
+    print(f"カーネル   : {kernel}")
+    print(f"root イメージ: {rootimg}")
+    print(f"BKNL 救援  : {bknl if bknl else '(なし)'}")
+    tmpdir = tempfile.TemporaryDirectory(prefix="nasne-push-stamp-")
+    stamped = Path(tmpdir.name) / file_path.name
+    try:
+        stamp = _load_stamp_module()
+        man = stamp.stamp_package(
+            file_path, stamped, base_url, kernel, rootimg,
+            prefer_net=args.prefer_net,
+            bknl_path=str(bknl) if bknl else None,
+            ssh_key_path=getattr(args, "ssh_key", None),
+            erase_p3=True, **static)
+    except Exception as e:
+        print(f"スタンプに失敗: {e}", file=sys.stderr)
+        tmpdir.cleanup()
+        return 1
+    print(f"スタンプ済み: {stamped} ({man['stamped_size']} バイト, "
+          f"SHA-256 {man['stamped_sha256']})")
+    print(f"  カーネル SHA-256 : {man['kernel']['sha256']}")
+    print(f"  rootimg SHA-256  : {man['rootimg']['sha256']}")
+    if man.get("bknl"):
+        print(f"  BKNL SHA-256     : {man['bknl']['sha256']}")
+    args.file = str(stamped)
+    try:
+        return _cmd_push_body(args)
+    finally:
+        tmpdir.cleanup()
+
+
+def _cmd_push_body(args) -> int:
     file_path = Path(args.file)
     if not file_path.exists():
         print(f"ファイルがありません: {file_path}", file=sys.stderr)
@@ -558,6 +985,45 @@ def cmd_push(args) -> int:
         return 0
 
     httpd, _thread, dl_state = start_server(file_path, "0.0.0.0", args.serve_port)
+    # ペイロード配信 (完全自作 debian.dlm の初回ブート用)。--payload-dir 等の
+    # 指定が無ければ何も起動しない (従来の公式経路 push と同一挙動)。
+    payload_httpd = None
+    payload_counts = None
+    tftp = None
+    try:
+        payload_files = collect_payload_files(args)
+    except RuntimeError as e:
+        print(str(e), file=sys.stderr)
+        httpd.shutdown()
+        return 1
+    if payload_files:
+        try:
+            payload_httpd, _pt, payload_counts = start_payload_server(
+                payload_files, "0.0.0.0", args.payload_port)
+        except OSError as e:
+            print(f"ペイロード HTTP 配信を起動できませんでした ({e})。"
+                  f"ポート {args.payload_port} が使用中でないか確認してください。",
+                  file=sys.stderr)
+            httpd.shutdown()
+            return 1
+        print(f"ペイロード HTTP 配信: http://0.0.0.0:{args.payload_port}/ "
+              f"({', '.join(sorted(payload_files))})")
+        if not args.no_tftp:
+            tftp = TftpServer(payload_files, port=args.tftp_port)
+            try:
+                tftp.start()
+                print(f"TFTP 応答: UDP {args.tftp_port} "
+                      "(ローダーの vmlinux.bin 取得用)")
+            except OSError as e:
+                # TFTP が無いと、更新の適用後にローダーがカーネルを取れず、機体が待ち続ける。
+                # 更新は送信した時点で適用されてしまうので、送信の前に止める(警告だけで進まない)。
+                print(f"TFTP を起動できませんでした ({e})。"
+                      "UDP 69 は特権ポートです(Linux / macOS は sudo、Windows は管理者として実行)。"
+                      "ローダーがカーネルを取るのに必須なので、更新は送信せずに中止します。"
+                      "(カーネルを HDD から読む構成で TFTP が不要なときだけ --no-tftp)", file=sys.stderr)
+                payload_httpd.shutdown()
+                httpd.shutdown()
+                return 1
     try:
         # 5. 送信
         print("== 送信 ==")
@@ -580,7 +1046,7 @@ def cmd_push(args) -> int:
         if verdict == "rejected":
             prog = detail["progress"]
             reason = prog.get("reason")
-            hint = REASON_HINTS.get(reason, "未知の reason。docs/25_official_update_push.md のエラーコード表と突き合わせること")
+            hint = REASON_HINTS.get(reason, "未知の reason。調査ドキュメント §9 の実験記録と突き合わせること")
             print(f"機体に却下されました: status={prog.get('status')} reason={reason} ({hint})")
             return 4
         if verdict == "fallback":
@@ -601,6 +1067,10 @@ def cmd_push(args) -> int:
             timeout_s=max(args.timeout, 600.0), interval=args.poll_interval,
         )
         print(f"機体からの .dlm 取得回数: {dl_state['downloads']}")
+        if payload_counts is not None:
+            print(f"ペイロード HTTP 取得回数: {payload_counts}")
+        if tftp is not None:
+            print(f"TFTP 状態: {tftp.state}")
         if vres == "success":
             print(f"== 結果: 成功 == 機体は版 {pv['display']} で動作しています。")
             return 0
@@ -617,11 +1087,15 @@ def cmd_push(args) -> int:
         print("== 結果: 判定不能 == 再起動後の版を取得できませんでした。時間を置いて version だけ再確認してください。")
         return 6
     finally:
+        if tftp is not None:
+            tftp.stop()
+        if payload_httpd is not None:
+            payload_httpd.shutdown()
         httpd.shutdown()
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="nasne 公式アップデート経路 push ツール")
+    ap = argparse.ArgumentParser(description="nasne 公式アップデート経路 push ツール (開発側専用)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_insp = sub.add_parser("inspect", help=".dlm / KRST のオフライン検査")
@@ -639,7 +1113,42 @@ def main() -> int:
     p_push.add_argument("--timeout", type=float, default=900.0, help="適用監視の期限 秒 (既定 900)")
     p_push.add_argument("--dry-run", action="store_true", help="送信せず検査と計画表示のみ")
     p_push.add_argument("--yes", action="store_true", help="実際に送信する (この明示フラグが無い限り送信しない)")
+    # 完全自作 debian.dlm 用 (スタンプ + ペイロード配信)。全て任意で、
+    # 指定しなければ従来の公式経路 push と同一挙動になる。
+    p_push.add_argument("--stamp", action="store_true",
+                        help="push 時にスタンプしてから投げる (fromscratch/stamp.py の実装を使用)")
+    p_push.add_argument("--stamp-base-url", default=None,
+                        help="スタンプするベース URL (既定: http://<serve-ip>:<payload-port>/)")
+    p_push.add_argument("--payload-dir", default=None,
+                        help="ペイロード (vmlinux.bin / root12.img.gz) のフォルダ。スタンプの既定の出所になり、中のファイルは push 中 HTTP/TFTP で配信される")
+    p_push.add_argument("--kernel", default=None, help="変換用カーネル vmlinux.bin の明示パス")
+    p_push.add_argument("--rootimg", default=None, help="root12.img.gz の明示パス")
+    p_push.add_argument("--erase-recordings", action="store_true",
+                        help="【--stamp では必須】nasne の HDD の p3(公式の録画・設定の領域)を全部消して Debian のルートにすることを承認する。"
+                             "消えた録画は復元できない。必要な録画は先に救出しておくこと")
+    p_push.add_argument("--ssh-key", default=None, help="救援モード用の公開鍵ファイル(authorized_keys 形式、公開鍵のみ)。インストーラが sys1 へ置く")
+    p_push.add_argument("--bknl", default=None, help="BKNL 救援セグメント bknl.bin の明示パス(省略時は --payload-dir 内の bknl.bin)")
+    p_push.add_argument("--payload-port", type=int, default=18081,
+                        help="ペイロード HTTP 配信のポート (既定 18081)")
+    p_push.add_argument("--tftp-port", type=int, default=69,
+                        help="TFTP 応答の UDP ポート (既定 69。ローダーは 69 固定で取りに来る)")
+    p_push.add_argument("--no-tftp", action="store_true", help="push 中に TFTP 応答を起動しない")
+    p_push.add_argument("--prefer-net", action="store_true",
+                        help="スタンプ: ローダーに /boot より先にネット取得させる")
+    p_push.add_argument("--static-ip", default=None, help="スタンプ: 静的フォールバック IP")
+    p_push.add_argument("--static-mask", default="255.255.255.0", help="スタンプ: 静的マスク")
+    p_push.add_argument("--static-gw", default=None, help="スタンプ: 静的ゲートウェイ")
+    p_push.add_argument("--static-server", default=None, help="スタンプ: 静的サーバー IP")
     p_push.set_defaults(func=cmd_push)
+
+    p_serve = sub.add_parser("serve", help="ペイロード配信専用サーバー (HTTP + TFTP) を起動し続ける")
+    p_serve.add_argument("--payload-dir", required=True,
+                         help="配信するファイル (vmlinux.bin / root12.img.gz 等) のフォルダ")
+    p_serve.add_argument("--bind", default="0.0.0.0", help="待ち受けるアドレス (既定 0.0.0.0)")
+    p_serve.add_argument("--port", type=int, default=18081, help="HTTP のポート (既定 18081)")
+    p_serve.add_argument("--tftp-port", type=int, default=69, help="TFTP の UDP ポート (既定 69)")
+    p_serve.add_argument("--no-tftp", action="store_true", help="TFTP 応答を起動しない")
+    p_serve.set_defaults(func=cmd_serve)
 
     args = ap.parse_args()
     return args.func(args)

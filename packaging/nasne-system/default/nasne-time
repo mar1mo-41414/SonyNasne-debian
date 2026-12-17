@@ -1,0 +1,7 @@
+# nasne-time (if-up.d の一回同期) と nasne-time-sync (定期同期) の設定
+# NTP サーバ (既定 ntp.nict.jp):
+#NASNE_NTP_SERVER=ntp.nict.jp
+# 定期同期の間隔・秒 (既定 600 = 10分):
+#NASNE_TIME_SYNC_INTERVAL=600
+# 定期同期を無効にするなら 0 を指定:
+#NASNE_TIME_SYNC_ENABLE=0

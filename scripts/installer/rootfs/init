@@ -1,0 +1,15 @@
+#!/bin/sh
+# 自前インストーラ rootfs の入口(/init と /sbin/init の両方に置く)。
+# 6.12 変換カーネルの init が switch_root してきた場合(sys2 = この rootfs が
+# 展開された sda2)に応答する。実処理は /installer.sh。
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+# PID1 は標準入出力が閉じた状態で起動する。そのままだと、wget などが最初に開いたソケット/ファイルが
+# fd 0〜2 になり、進捗メッセージ("saving to ...")がダウンロード中の TCP 接続へ書き込まれて壊れる
+# (2026-12-18 実機: パケットで確認)。入力は /dev/null、出力は kmsg(netconsole で見える)へ付け替える
+[ -c /dev/kmsg ] || mknod /dev/kmsg c 1 11 2>/dev/null
+if [ -c /dev/kmsg ]; then exec </dev/null >/dev/kmsg 2>&1; else exec </dev/null >/dev/null 2>&1; fi
+exec /installer.sh
+# exec できない異常時は PID1 として止まる(終了しない)
+while true; do sleep 3600; done

@@ -1,0 +1,22 @@
+#!/bin/sh
+# このモジュール(1.1)は、systemd 対応の Nasnebian カーネル(cgroup・名前空間などを有効にしたビルド)専用。
+# 以前のカーネル(cgroup なし)の上に入れると、構造体の並びが合わず、ドライバが誤動作する(固まる・壊れる)。
+# 古いカーネルを使っている場合は、先に配布物の debian.dlm でカーネルを更新してから、アップグレードすること。
+# (カーネルが nasne のものでないとき、例えばイメージ作成時の chroot では、この確認をしない。)
+set -e
+case "$1" in
+install|upgrade)
+	case "$(uname -r)" in
+	*-nasne)
+		if [ ! -e /proc/cgroups ]; then
+			echo "nasne-xcode4drv 1.1: 実行中のカーネルは systemd 対応版ではありません(cgroup なし)。" >&2
+			echo "  このモジュールは新しいカーネル専用です。先にカーネルを更新してください(配布物の debian.dlm)。" >&2
+			echo "  更新せずに使い続けるなら、nasne-xcode4drv は 1.0 のままにしてください: apt-mark hold nasne-xcode4drv" >&2
+			exit 1
+		fi
+		;;
+	esac
+	;;
+esac
+#DEBHELPER#
+exit 0

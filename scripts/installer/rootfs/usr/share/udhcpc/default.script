@@ -1,0 +1,21 @@
+#!/bin/sh
+# busybox udhcpc の標準的な設定スクリプト
+case "$1" in
+	deconfig)
+		ifconfig "$interface" 0.0.0.0
+		;;
+	bound|renew)
+		ifconfig "$interface" "$ip" netmask "$subnet"
+		if [ -n "$router" ]; then
+			for gw in $router; do
+				route add default gw "$gw" dev "$interface"
+				break
+			done
+		fi
+		: > /etc/resolv.conf
+		for ns in $dns; do
+			echo "nameserver $ns" >> /etc/resolv.conf
+		done
+		;;
+esac
+exit 0

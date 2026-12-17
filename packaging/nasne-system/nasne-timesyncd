@@ -1,0 +1,27 @@
+#!/bin/sh
+# nasne の時刻を、起動後も短い間隔で合わせ続ける常駐ループ (nasne-time-sync サービスの実体)。
+# nasne には RTC が無く、本体の時計は稼働中も目に見えて進む (Issue #15 の観測では、周波数補正 -456ppm を
+# 入れた状態でも数時間で約 +4.5 秒)。if-up.d/nasne-time の一回同期だけでは、長時間の稼働で録画予約や
+# ログの時刻がずれていくので、同じ同期を定期的に繰り返す。
+# 同期本体は if-up.d/nasne-time と同一 (ntpdig -S -4、最大3回、ログは /var/log/nasne-time.log) で、
+# ロックファイル /run/nasne-time.lock も共用する。ntpdig -S は測ったずれの分だけ時計を進めるため、
+# if-up 側と同時に走っても、どちらも同じずれを二重に進めることはない (過去の二重進み不具合の対策)。
+# 設定は /etc/default/nasne-time: NASNE_NTP_SERVER (既定 ntp.nict.jp)、
+#   NASNE_TIME_SYNC_INTERVAL (定期同期の間隔・秒。既定 600 = 10分)、
+#   NASNE_TIME_SYNC_FIRST_DELAY (起動後、最初の同期までの待ち・秒。既定 60)。
+[ -f /etc/default/nasne-time ] && . /etc/default/nasne-time
+SERVER=${NASNE_NTP_SERVER:-ntp.nict.jp}
+INTERVAL=${NASNE_TIME_SYNC_INTERVAL:-600}
+case "$INTERVAL" in ''|*[!0-9]*) INTERVAL=600 ;; esac
+[ "$INTERVAL" -lt 60 ] && INTERVAL=60
+FIRST_DELAY=${NASNE_TIME_SYNC_FIRST_DELAY:-60}
+case "$FIRST_DELAY" in ''|*[!0-9]*) FIRST_DELAY=60 ;; esac
+# 起動直後は if-up.d 側の一回同期が走る頃合いなので、少し待ってから始める (ロックでも直列化はされる)。
+sleep "$FIRST_DELAY"
+while :; do
+  (
+    flock -w 120 9 || exit 0
+    for i in 1 2 3; do ntpdig -S -4 "$SERVER" >>/var/log/nasne-time.log 2>&1 && break; sleep 5; done
+  ) 9>/run/nasne-time.lock
+  sleep "$INTERVAL"
+done

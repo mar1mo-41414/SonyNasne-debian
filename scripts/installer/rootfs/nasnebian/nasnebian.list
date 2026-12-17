@@ -1,0 +1,1 @@
+deb [signed-by=/usr/share/keyrings/nasnebian-archive-keyring.gpg] https://apt.markun.f5.si nasne-bookworm main

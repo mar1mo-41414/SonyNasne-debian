@@ -104,14 +104,22 @@ static void __init xcode_eth_cold_init(void)
 	if (((xc_rd(XC_LOWPOWER_HW_MUTEX)) & 0x0f) == XC_LOWPOWER_ETH_ID)
 		xc_wr(XC_LOWPOWER_ETH_ID, XC_LOWPOWER_HW_MUTEX);					/* ミューテックスを放す */
 
-	/* ---- plat_eth_init ---- */
-	if (!(xc_rd(XC_ETH_CTRL_REG) & XC_ETH_CTRL_RESETN)) {
-		/* 4段目ブートが Ethernet をリセットしていない(cold)ので、PHY を専用 GPIO3 でリセットする(ボードID 0x1201 は別の GPIO。nasne は 0x12xx の別) */
-		xc_wr(xc_rd(XC_GPIO_DEDICATED_OUTEN) | XC_GPIO_DEDICATED3, XC_GPIO_DEDICATED_OUTEN);
-		xc_wr(xc_rd(XC_GPIO_DEDICATED_OUT) & ~XC_GPIO_DEDICATED3, XC_GPIO_DEDICATED_OUT);
-		xcode_early_delay_ms(100);
-		xc_wr(xc_rd(XC_GPIO_DEDICATED_OUT) | XC_GPIO_DEDICATED3, XC_GPIO_DEDICATED_OUT);
-	}
+	/* ---- plat_eth_init ----
+	 * E35(2026-12-07): 従来は「XC_ETH_CTRL_REG.RESETNが既に立っていれば
+	 * (4段目が既にEthernetを初期化済みの意、kexec等の温間経路を想定)、
+	 * PHYのGPIO3物理リセットを省略する」という条件だった。しかし
+	 * チェーンローダー経由の真コールド起動では、チェーンローダー自身が
+	 * 自前のnetconsole用にRESETNを既に立てた状態でカーネルへジャンプ
+	 * するため、この条件が「温間」と誤判定され、カーネル自身のPHY
+	 * リセットが常にスキップされていた(発覚: LED_DEBUGでカーネルは
+	 * 起動段階を全て通過しuserspaceまで進むのに、カーネル自身の
+	 * netconsoleが一度も出ない)。チェーンローダーの初期化とカーネルの
+	 * 初期化は別物(タイミング・シーケンスが異なる)なので、PHYの
+	 * 物理リセット自体は毎回無条件に行う(冪等な操作で安全) */
+	xc_wr(xc_rd(XC_GPIO_DEDICATED_OUTEN) | XC_GPIO_DEDICATED3, XC_GPIO_DEDICATED_OUTEN);
+	xc_wr(xc_rd(XC_GPIO_DEDICATED_OUT) & ~XC_GPIO_DEDICATED3, XC_GPIO_DEDICATED_OUT);
+	xcode_early_delay_ms(100);
+	xc_wr(xc_rd(XC_GPIO_DEDICATED_OUT) | XC_GPIO_DEDICATED3, XC_GPIO_DEDICATED_OUT);
 	/* 共有ピンを GPIO でなく Ethernet に */
 	xc_wr(xc_rd(XC_GPIO_B_CTRL) & ~XC_GPIO_MODE_SEL, XC_GPIO_B_CTRL);
 	xc_wr(xc_rd(XC_GPIO_A_CTRL) & ~XC_GPIO_MODE_SEL, XC_GPIO_A_CTRL);

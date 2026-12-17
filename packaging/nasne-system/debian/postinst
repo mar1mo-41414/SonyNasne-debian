@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+	update-rc.d nasne-mcu-wd defaults 05 >/dev/null || true
+	update-rc.d nasne-status defaults 25 >/dev/null || true
+	update-rc.d nasne-led defaults 26 >/dev/null || true
+	update-rc.d nasne-time-sync defaults 24 >/dev/null || true
+	update-rc.d nasne-powerbtn defaults >/dev/null || true
+	update-rc.d a-nasne-poweroff defaults >/dev/null || true
+fi
+#DEBHELPER#
+exit 0

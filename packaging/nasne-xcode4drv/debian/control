@@ -1,0 +1,20 @@
+Source: nasne-xcode4drv
+Section: kernel
+Priority: optional
+Maintainer: Nasnebian Project <markun@apt.markun.f5.si>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+
+Package: nasne-xcode4drv
+Architecture: mipsel
+Depends: kmod, ${misc:Depends}
+Description: XCode4 media engine / tuner driver for nasne (kernel module)
+ The xcode4drv kernel module drives the Vixs XCode4 media engine in the
+ Sony nasne and provides /dev/vixs/xcodedrv{,2,3,4}, the device used by
+ the tuner stack (nasne-recpt1).
+ .
+ This package ships the prebuilt module for the Nasnebian 6.12 kernel,
+ installed to /usr/local/lib/nasne/xcode4drv.ko, plus the boot-time
+ loader init script and the rc.xcode4 reload stub. This keeps the
+ long-standing install layout (fixed path + insmod); integration with
+ /lib/modules and modprobe is planned for a later release.

@@ -1,0 +1,23 @@
+Source: nasne-tools
+Section: utils
+Priority: optional
+Maintainer: Nasnebian Project <markun@apt.markun.f5.si>
+Build-Depends: debhelper-compat (= 13), gcc-mipsel-linux-gnu
+Standards-Version: 4.6.2
+
+Package: nasne-tools
+Architecture: mipsel
+Depends: ${misc:Depends}
+Description: User-facing command line utilities for nasne
+ Small standalone utilities for a Debian system running on the nasne:
+ .
+  * i2cx: raw I2C read/write helper.
+  * mtdtool: inspect the SPI flash (MTD) devices.
+  * nasne-ledctl: switch the front REC/LAN LEDs directly (also used by
+    the nasne-led service from nasne-system).
+  * nasne-report: print a privacy-conscious Markdown status report of
+    the unit, intended for sharing when asking for help.
+ .
+ The C tools are statically linked and use raw syscalls only. The
+ binary mcui2c tool is intentionally not included: the shell mcui2c
+ shipped in nasne-system owns /usr/local/sbin/mcui2c on 6.12 systems.

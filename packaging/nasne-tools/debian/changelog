@@ -1,0 +1,5 @@
+nasne-tools (1.0) nasne-bookworm; urgency=medium
+
+  * Initial release: user-facing utilities i2cx, mtdtool, nasne-ledctl and nasne-report.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Thu, 12 Nov 2026 21:02:44 +0900

@@ -1,0 +1,17 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_installinit:
+	:
+
+override_dh_auto_install:
+	install -D -m 0644 xcode4drv.ko debian/nasne-xcode4drv/usr/local/lib/nasne/xcode4drv.ko
+	install -D -m 0755 nasne-xcode4drv.init debian/nasne-xcode4drv/etc/init.d/nasne-xcode4drv
+	install -D -m 0755 rc.xcode4 debian/nasne-xcode4drv/usr/local/sbin/rc.xcode4
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+override_dh_usrlocal:
+	:
