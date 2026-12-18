@@ -31,6 +31,19 @@ ssh root@<nasne> 'chmod +x /etc/init.d/nasne-mcu-wd; update-rc.d nasne-mcu-wd de
 
 `nasne-mcu-wd` は起動のたびにドライバを読み込み(`rc.xcode4`)、`mcui2c w 20 20 01` を成功するまで繰り返す。ログ: `/var/log/nasne-mcu-wd.log`。
 
+### 心拍モード(ウォッチドッグを止めずに、公式と同じ心拍を送る。任意・実験)
+
+全体フリーズの自動復旧を狙う設定です(ウォッチドッグを止めない代わりに、`nasne-mcu-hb` が心拍を送り続ける。心拍が途絶えると約333秒でリセットされる)。
+`nasne-mcu-wd` は `/etc/nasne-mcu-heartbeat` があるときだけ、`/usr/local/sbin/nasne-mcu-hb` を起動します。**`nasne-mcu-hb` も置く必要があります**(上の手順には含まれていません)。
+
+```bash
+scp scripts/watchdog/nasne-mcu-hb root@<nasne>:/usr/local/sbin/
+ssh root@<nasne> 'chmod +x /usr/local/sbin/nasne-mcu-hb; touch /etc/nasne-mcu-heartbeat; reboot'
+# 起動後: ログに "heartbeat mode" と書き込みの COMPLETE が出て、約333秒を超えても再起動しなければ成功
+```
+
+元に戻すには `/etc/nasne-mcu-heartbeat` を消して再起動します。フリーズ時に実際に復旧するかは、まだ実機で確認できていません(Issue #11 を参照)。
+
 単発で試すだけなら:
 
 ```bash
