@@ -188,14 +188,19 @@ if [ "$P3_READY" = 1 ]; then
 	log "p3 already holds the installed Debian (ready marker present): leaving it untouched"
 else
 	# 上書きしてよいのは: (a) 公式の XFS・空・不明な p3 で消去が承認済み、または (b) 前回このインストーラーが書き込みを始めて中断した ext
+	SKIP_WRITE=0
 	if [ "$P3_KIND" = ext ]; then
-		[ "$(cat /disk0/.nasne-p3-state 2>/dev/null)" = writing ] || \
-			fail "p3 has an ext filesystem that is not a finished install; refusing to overwrite it"
-		log "resuming an interrupted write of p3"
+		case "$(cat /disk0/.nasne-p3-state 2>/dev/null)" in
+			writing) log "resuming an interrupted write of p3" ;;
+			# 書き込みは終わっているが、初期設定の前に再起動した(下の「新しい root をマウントできない」ときの再起動)。書き直さない
+			written) log "p3 was written completely; finishing the setup after the reboot"; SKIP_WRITE=1; WROTE=1 ;;
+			*) fail "p3 has an ext filesystem that is not a finished install; refusing to overwrite it" ;;
+		esac
 	else
 		[ "$ERASE_P3_CONFIRMED" = 1 ] || \
 			fail "p3 holds the official data (recordings) and erasing it was not confirmed at push time (--erase-recordings)"
 	fi
+	if [ "$SKIP_WRITE" != 1 ]; then
 	GZ=/payload/root12.img.gz
 	if [ -n "$ROOTIMG_SHA256" ] && [ "$(sha_of "$GZ")" = "$ROOTIMG_SHA256" ]; then
 		log "root12.img.gz already downloaded and verified"
@@ -220,7 +225,9 @@ else
 	sync
 	rm -f "$GZ"
 	WROTE=1
+	echo written > /disk0/.nasne-p3-state; sync
 	status "debian written to p3"
+	fi
 fi
 
 # --- 6. 書き込んだ p3 の初期設定 ---
@@ -239,6 +246,14 @@ if [ "$WROTE" = 1 ]; then
 	if [ "$_mounted" != 1 ]; then
 		# 失敗の理由を HDD に残す(診断用。p3 以外の sys1 へ)
 		{ echo "== mount failed =="; cat /tmp/mount.err; echo "== dmesg =="; dmesg 2>/dev/null | tail -25; } > /disk0/.nasne-mount-error.txt 2>&1
+		# 公式の XFS をマウントした起動では、書き込んだ直後の ext4 マウントが「使用中」で通らないことがある(2026-12-19 実機で確認)。
+		# p3 は書き込み済み(.nasne-p3-state = written)なので、一度だけ再起動して、きれいな状態で初期設定をやり直す
+		if [ ! -f /disk0/.nasne-mount-reboot ]; then
+			touch /disk0/.nasne-mount-reboot; sync
+			log "rebooting once to finish the setup on a clean boot"
+			sleep 2; umount /disk0 2>/dev/null; reboot -f
+			while true; do sleep 3600; done
+		fi
 		fail "cannot mount the new root on p3 (details: .nasne-mount-error.txt on sys1)"
 	fi
 	mkdir -p /mnt/rootimg/etc/apt/sources.list.d \
@@ -264,7 +279,7 @@ if [ "$WROTE" = 1 ]; then
 	date > /mnt/rootimg/etc/nasne-rootfs-ready || fail "cannot write the ready marker"
 	sync
 	umount /mnt/rootimg
-	rm -f /disk0/.nasne-p3-state
+	rm -f /disk0/.nasne-p3-state /disk0/.nasne-mount-reboot
 	status "apt config installed"
 fi
 
