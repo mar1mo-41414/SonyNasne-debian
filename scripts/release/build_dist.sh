@@ -70,7 +70,7 @@ if want kernel; then
 fi
 if want ko; then
   step "xcode4drv.ko(配布カーネルと対)とモジュール"
-  bash "$ROOT/newkernel/xc4drv/build.sh" "$B/kernel" > "$B/ko.log" 2>&1 || { tail -20 "$B/ko.log"; exit 1; }
+  XC_RELEASE=1 bash "$ROOT/newkernel/xc4drv/build.sh" "$B/kernel" > "$B/ko.log" 2>&1 || { tail -20 "$B/ko.log"; exit 1; }
   cp "$ROOT/newkernel/out/xcode4drv.ko" "$B/xcode4drv.ko"
   rm -rf "$B/modstage"
   make -C "$ROOT/newkernel/linux-6.12.112" O="$B/kernel" ARCH=mips CROSS_COMPILE=mipsel-linux-gnu- \
