@@ -14,7 +14,7 @@
 
 - ライセンス: GNU General Public License v2(Sony Interactive Entertainment が GPL 遵守のため公開しているソースによる)
 - 出典: Sony Interactive Entertainment 公開の `AVDriver7GSP47`(`https://doc.dl.playstation.net/doc/nasne-oss/` のファイル。ページは現在リダイレクトされますが、ファイル本体は取得できます)
-- このプロジェクトによる変更: Linux 6.12 への移植パッチ(Release の `.ko` は `newkernel/xc4patches/release/xcode4drv-6.12-nasnebian-1.1.patch`。通常の `xcode4drv-6.12.patch` はコミュニティの修正を含む別の系統)、`fw_secondary` パッチ(hmasa7 さんの提供。Co-authored-by で明記)
+- このプロジェクトによる変更: Linux 6.12 への移植パッチ(Release の `.ko` は `newkernel/xc4patches/release/xcode4drv-6.12-nasnebian-<版>.patch`(apt の `nasne-xcode4drv` 1.1 / 1.2 に対応)。通常の `xcode4drv-6.12.patch` はコミュニティの修正を含む別の系統)、`fw_secondary` パッチ(hmasa7 さんの提供。Co-authored-by で明記)
 - 注記: SDK ヘッダなど一部のファイルに ViXS 社の権利表記があります。ドライバに含まれるファームウェアの配列(`firmware.c`、約 31 MB)自体には権利表記がなく、真の権利者は ViXS 社である可能性があります。
 - ソース: 取得先・パッチ・ビルド手順を公開します
 

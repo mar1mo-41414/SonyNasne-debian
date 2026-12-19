@@ -5,7 +5,8 @@
 #   前提: newkernel/build.sh でカーネルを作ってあること(MODULES=y、modules_prepare 済み、Module.symvers あり)
 #   できるもの: newkernel/out/xcode4drv.ko
 #   環境変数: XC_EXTRA(ccflags に足す定義。例 -DDEBUG_LINUX でドライバの診断出力)
-#             XC_RELEASE=1(Release の nasne-xcode4drv 1.1 と同じソースで作る。newkernel/xc4patches/release/ のパッチと xc_compat.h を使う)
+#             XC_RELEASE=1(Release の nasne-xcode4drv 現行版=1.2 と同じソースで作る。newkernel/xc4patches/release/ のパッチと xc_compat-1.2.h を使う)
+#             XC_RELEASE=1.1(Release v3.0/v3.0.1 の nasne-xcode4drv 1.1 と同じソース。release/ の 1.1 パッチと xc_compat.h)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"
 KOUT="${1:-$HERE/out/new}"
@@ -17,16 +18,19 @@ SUB=xc4drv/xcodedriver_src/Kernel_Src
 if [ ! -d "$W/$SUB/kdrv" ]; then
   rm -rf "$W"; mkdir -p "$W"
   ( cd "$W" && unzip -oq "$ZIP" 'xc4drv/xcodedriver_src/*' && cd xc4drv/xcodedriver_src && tar xjf XC4_AVDriver_Src_20140709.tar.bz2 )
-  if [ "${XC_RELEASE:-0}" = 1 ]; then
-    patch -p1 -s -d "$W/$SUB" < "$HERE/xc4patches/release/xcode4drv-6.12-nasnebian-1.1.patch"
+  if [ "${XC_RELEASE:-0}" != 0 ]; then
+    XCV="${XC_RELEASE/#1/1.2}"; [ "${XC_RELEASE}" = 1.1 ] && XCV=1.1
+    patch -p1 -s -d "$W/$SUB" < "$HERE/xc4patches/release/xcode4drv-6.12-nasnebian-$XCV.patch"
   else
     patch -p1 -s -d "$W/$SUB" < "$HERE/xc4patches/xcode4drv-6.12.patch"
   fi
 fi
 COMPAT_DIR="$HERE/xc4drv"
-if [ "${XC_RELEASE:-0}" = 1 ]; then
+if [ "${XC_RELEASE:-0}" != 0 ]; then
+  XCV="${XC_RELEASE/#1/1.2}"; [ "${XC_RELEASE}" = 1.1 ] && XCV=1.1
+  XCH=xc_compat-$XCV.h; [ "$XCV" = 1.1 ] && XCH=xc_compat.h
   COMPAT_DIR="$W/compat"; rm -rf "$COMPAT_DIR"; mkdir -p "$COMPAT_DIR"
-  cp "$HERE"/xc4drv/* "$COMPAT_DIR"/; cp "$HERE/xc4patches/release/xc_compat.h" "$COMPAT_DIR/xc_compat.h"
+  cp "$HERE"/xc4drv/* "$COMPAT_DIR"/; cp "$HERE/xc4patches/release/$XCH" "$COMPAT_DIR/xc_compat.h"
 fi
 K="$W/$SUB/kdrv"
 sed "s#@XC_COMPAT_DIR@#$COMPAT_DIR#; s#@XC_EXTRA@#${XC_EXTRA:-}#" "$HERE/xc4drv/Kbuild.in" > "$K/Kbuild"

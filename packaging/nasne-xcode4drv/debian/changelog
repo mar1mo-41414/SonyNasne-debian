@@ -1,3 +1,17 @@
+nasne-xcode4drv (1.2) nasne-bookworm; urgency=medium
+
+  * Merged the community fixes of PR #29 (uganikov): fixes the
+    use-after-free that caused the 0x19191919 Oops when streams are closed
+    or time out (timer/close/pending-stream list races), removes sleeping
+    calls from spinlock-held sections in close, bounds the HW_MUTEX waits in
+    DMA/GPIO, and adds the B-CAS SCC0 FIFO drain with a shorter retry
+    timeout.
+  * Keeps the I2C completion-loss recovery (reaper) of 1.1.
+  * Still requires the Nasnebian 6.12.112 kernel with cgroups (same
+    preinst guard as 1.1).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sat, 19 Dec 2026 10:00:00 +0900
+
 nasne-xcode4drv (1.1) nasne-bookworm; urgency=medium
 
   * Rebuilt for the systemd-capable Nasnebian 6.12.112 kernel (cgroups,

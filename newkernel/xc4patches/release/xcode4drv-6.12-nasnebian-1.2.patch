@@ -1,0 +1,2418 @@
+diff -ruN a b
+--- a/commsdk/include/xcmem.h
++++ b/commsdk/include/xcmem.h
+@@ -48,7 +48,8 @@
+ #include <linux/pci.h>
+ #include <linux/sched.h>
+ #include <linux/vmalloc.h>
+-#include <asm/system.h>
++#include <asm/barrier.h>
++#include <xc_compat.h>
+ #include <linux/interrupt.h>
+ #include <linux/spinlock.h>
+ #include <asm/io.h>
+diff -ruN a b
+--- a/kdrv/drv/Os_Linux_Exit.c
++++ b/kdrv/drv/Os_Linux_Exit.c
+@@ -32,6 +32,7 @@
+ 
+ extern uint32 devicecount;
+ extern PXCODEDEV pXcodeContext_Global[];
++extern struct platform_device *xc_pdev;
+ 
+ #ifdef VIXS_USBD
+ extern struct usb_driver usb_video_device[];
+@@ -82,6 +83,12 @@
+ 		unregister_chrdev(120, "boxster");
+ 	#endif
+ 
++	if (xc_pdev) {
++		device_unregister(&xc_pdev->dev);
++		xc_pdev = NULL;
++		xc_dma_dev = NULL;
++	}
++
+ 	PDEBUG("Leaving the driver world\n");
+ #endif
+ 	return;
+diff -ruN a b
+--- a/kdrv/drv/Os_Linux_Init.c
++++ b/kdrv/drv/Os_Linux_Init.c
+@@ -54,6 +54,8 @@
+ module_param(allocator_himem_size, int, 0);
+ #endif
+ module_param(Load2ndFirmware, int, 0);
++extern int fw_secondary;
++module_param(fw_secondary, int, 0);
+ #else
+ MODULE_PARM(Diagnostic, "int");
+ MODULE_PARM(Board_ID, "int");
+@@ -144,16 +146,16 @@
+ //DECLARE_WORK (Interrupt_tasklet, Interrupt_TimerDpc_Tasklet);
+ #endif
+ #else
+-DECLARE_TASKLET (Dma_tasklet, Dma_Dpc_Tasklet, 0);
++DECLARE_TASKLET_OLD(Dma_tasklet, Dma_Dpc_Tasklet);
+ 
+-DECLARE_TASKLET (Dma_E_tasklet, Dma_E_Dpc_Tasklet, 0);
+-DECLARE_TASKLET (I2c_tasklet, I2c_Dpc_Tasklet, 0);
+-//DECLARE_TASKLET (Sc_tasklet, Sc_Dpc_Tasklet, 0);
++DECLARE_TASKLET_OLD(Dma_E_tasklet, Dma_E_Dpc_Tasklet);
++DECLARE_TASKLET_OLD(I2c_tasklet, I2c_Dpc_Tasklet);
++//DECLARE_TASKLET_OLD(Sc_tasklet, Sc_Dpc_Tasklet);
+ 
+-DECLARE_TASKLET (Mips_Host_tasklet, Mips_Host_Dpc_Tasklet, 0);
+-DECLARE_TASKLET (Mips_Host_Req_tasklet, Mips_Host_Req_Dpc_Tasklet, 0);
++DECLARE_TASKLET_OLD(Mips_Host_tasklet, Mips_Host_Dpc_Tasklet);
++DECLARE_TASKLET_OLD(Mips_Host_Req_tasklet, Mips_Host_Req_Dpc_Tasklet);
+ 
+-DECLARE_TASKLET (Gpio_tasklet, Gpio_Dpc_Tasklet, 0);
++DECLARE_TASKLET_OLD(Gpio_tasklet, Gpio_Dpc_Tasklet);
+ 
+ char *pConfig_file = NULL;
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 16)
+@@ -989,14 +991,49 @@
+  *  PARAMETERS:    NONE
+  *
+  ***************************************************************************/
++#include <linux/platform_device.h>
++struct device *xc_dma_dev;
++EXPORT_SYMBOL(xc_dma_dev);
++struct platform_device *xc_pdev;
++
+ int xcode_init_module(void);
+ module_init( xcode_init_module );
++
++/*
++ * 6.12 移植: ファーム(メディアエンジン)が基板の電源を入れる前にバスが Low だったため、I2C ブロック1のマスターが「バスビジー」の状態に張り付いて、
++ * 復調 IC が全く ACK しない(rv=0x0e)ことがある。PPC ブロックのソフトリセット(PPC_SFT_RSTN の bit0 を一度落とす)で、マスターが戻る。
++ * 起動の最後(電源が安定した後)に、ビジーが立っていれば1回だけ行う。元のドライバの PPC_Soft_Reset は、XC_SOC_BUILD では何もしない。
++ */
++static void xc_i2c_unwedge(PXCODEDEV pXcode)
++{
++    uint32 cmd1 = 0, v = 0;
++
++    msleep(500);
++    if (MMR_READ_CHECK(pXcode, &cmd1, XC_I2C1_COMMAND) == RET_NODEVICE)
++        return;
++    if (!(cmd1 & XC_I2C1_COMMAND_BUS_BUSY_MASK))
++        return;
++    printk(KERN_INFO "xcode4drv: I2C1 がバスビジーのまま(0x%08x)。PPC をソフトリセットして復帰させる\n", cmd1);
++    if (MMR_READ_CHECK(pXcode, &v, XC_PPC_SFT_RSTN) == RET_NODEVICE)
++        return;
++    MMR_WRITE_CHECK(pXcode, XC_PPC_SFT_RSTN, v & ~XC_PPC_SFT_RSTN_PPC_SFT_RSTN_MASK);
++    msleep(1);
++    MMR_WRITE_CHECK(pXcode, XC_PPC_SFT_RSTN, v | XC_PPC_SFT_RSTN_PPC_SFT_RSTN_MASK);
++    msleep(100);
++}
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+ int xcode_init_module(void)
+ #else
+ int32 init_module(void)
+ #endif
+ {
++    /* 6.12: DMA API に渡す struct device(元は NULL の pci_dev を渡していた)。platform_device を1つ作って DMA マスクを設定する */
++    xc_pdev = platform_device_register_simple("xcode4drv", -1, NULL, 0);
++    if (IS_ERR(xc_pdev))
++        return PTR_ERR(xc_pdev);
++    dma_set_mask_and_coherent(&xc_pdev->dev, DMA_BIT_MASK(32));
++    xc_dma_dev = &xc_pdev->dev;
++
+     int32 returnVal = 0;
+     PXCODEDEV pXcode = NULL;
+ #ifdef VIXS_USBD
+@@ -1039,6 +1076,7 @@
+             }
+ 
+             InitializeXcode(pXcode);
++            xc_i2c_unwedge(pXcode);
+             devicecount ++;
+ 
+ 			returnVal = OS_SUCCESS;
+@@ -1893,6 +1931,8 @@
+         pXcode->KdpcDmaEncrypTimer  = Dma_E_TimerDpc_Tasklet;
+         pXcode->KdpcI2cTimer[0]     = I2c_TimerDpc0_Tasklet;
+         pXcode->KdpcI2cTimer[1]     = I2c_TimerDpc1_Tasklet;
++        // NASNE Fix C: start the process-context stuck-current reaper
++        i2c_reaper_start(pXcode);
+         pXcode->KdpcMipsHostTimer   = Mips_Host_TimerDpc_Tasklet;
+ 
+         // Initialize Tasklet
+@@ -1959,7 +1999,14 @@
+ 	uint32 int_mask_val;
+ 	uint32 loopcntl, irql;
+ 	PXCODEDEV pXcode = dev_id;
+-    
++
++	/* NASNE Fix C revised (2026-11-22): interrupt-entry counter for
++	   the Fix C instrumentation heartbeat (drv/i2c.c). A level
++	   triggered interrupt whose status bits nobody clears re-enters
++	   this filter continuously; the counter makes that visible in
++	   the heartbeat until the CPU starves. */
++	i2c_fixc_irq_count++;
++
+ #ifdef VIXS_USBD
+     //MMFB_WRITE(0x90, MMFB_READ(0x90)+1);   
+ 
+@@ -3737,7 +3784,7 @@
+ 	#endif
+ 
+     //if (offset >= &thinsp;_pa(high_memory) || (File->f_flags & O_SYNC))
+-    Vma->vm_flags |= VM_RESERVED;
++    vm_flags_set(Vma, VM_DONTEXPAND | VM_DONTDUMP);
+     //Vma->vm_flags |= VM_LOCKED;
+ 
+     PDEBUG("Inside Boxster_Mmap the physical addr is: %Xh\n", (uint)offset);
+@@ -3745,7 +3792,7 @@
+ 
+     if((offset == pXcode->physfb) || (offset == pXcode->physmmr))
+     {
+-        Vma->vm_flags |= VM_IO;
++        vm_flags_set(Vma, VM_IO);
+ 
+ #if defined (EM8620)
+ 		// No MMU, don't need to remap page range
+diff -ruN a b
+--- a/kdrv/drv/Os_Shared_Funct_IF.c
++++ b/kdrv/drv/Os_Shared_Funct_IF.c
+@@ -3275,7 +3275,7 @@
+ 
+ 	if (pIoctl->command == CMD_SDEV_SEND || pIoctl->command == CMD_SDEV_RECV || pIoctl->command == CMD2_SDEV_RECV_FRAME_PTR)
+ 	{
+-		if ( ((pIoctl->time_out_value < IOCTL_TIMEOUT_MIN) && (pIoctl->time_out_value > IOCTL_DEFAULT_TIMEOUT)) ||
++		if ( ((pIoctl->time_out_value < IOCTL_TIMEOUT_MIN) && (pIoctl->time_out_value > IOCTL_TIMEOUT_IMMEDIATE)) ||
+ 		pIoctl->time_out_value == IOCTL_NO_TIMEOUT)
+ 		{
+ 			pIoctl->driver_reserved.ioctl_timer_data.time_remaining = INFINITE_TIMEOUT;
+@@ -4059,6 +4059,9 @@
+ 
+     Remove_Timer_Tasklet(pXcode, pXcode->KtimerTimeQueue, pXcode->KdpcTimeQueue);
+ 
++    // NASNE Fix C: stop the stuck-current reaper
++    i2c_reaper_stop();
++
+     Set_System_Event(pXcode, pXcode->TimerQueueEvent, &irql);
+ 
+     while (pXcode->TimerQueueTimerInUse!=0)
+diff -ruN a b
+--- a/kdrv/drv/Os_Wrp_Funct.c
++++ b/kdrv/drv/Os_Wrp_Funct.c
+@@ -56,37 +56,15 @@
+ #ifdef LINUX
+ struct page * user_addr_to_page(struct mm_struct *mm, void * user_addr)
+ {
++	/* 6.12: ページテーブルを直接たどる(pte_offset_map は輸出されない)代わりに get_user_pages_fast で引く。
++	 * 元のコードは参照を取らずに返していた(固定は Map_User_To_Kernel 側が済ませている)ので、引いたらすぐ離す */
+ 	unsigned long addr = (unsigned long) user_addr;
+ 	struct page *page = NULL;
+-	pgd_t *pgd = pgd_offset(mm,addr);
+-#ifndef EMMA3_CUSTOMER1_BUILD
+-	pud_t *pud;
+-#endif
+-	pmd_t *pmd;
+-	pte_t *ptep, pte;
+-
+-	if (!pgd_none(*pgd)) {
+-#ifndef EMMA3_CUSTOMER1_BUILD
+-		pud = pud_offset(pgd, addr);
+-		if (!pud_none(*pud)) {
+-			pmd = pmd_offset(pud, addr);
+-#else
+-			pmd = pmd_offset(pgd, addr);
+-#endif
+-			if (!pmd_none(*pmd)) {
+-				ptep = pte_offset_map(pmd, addr);
+-				pte = *ptep;
+-				if (pte_present(pte))
+-					page = pte_page(pte);
+-				pte_unmap(ptep);
+-			}
+-#ifndef EMMA3_CUSTOMER1_BUILD        
+-		}
+-#endif
+-	}
+-	return page;
+-
+ 
++	if (get_user_pages_fast(addr & PAGE_MASK, 1, 0, &page) != 1)
++		return NULL;
++	put_page(page);
++	return page;
+ }
+ #endif
+ 
+@@ -106,12 +84,12 @@
+     uint32 tmp;
+     struct page *tmpPage = NULL;
+ 
+-    if(tmpPage = vmalloc_to_page(virt_addr))
++    if(is_vmalloc_addr(virt_addr) && (tmpPage = vmalloc_to_page(virt_addr)))
+     {
+         PDEBUG("INFO: User Address allocated by vmalloc\n");
+         tmp = (uint32)(virt_to_bus(page_address(tmpPage)) + ((uint32)virt_addr&(PAGE_SIZE -1)));
+     }
+-    else if(tmpPage = user_addr_to_page(current->mm, virt_addr))
++    else if((unsigned long)virt_addr < TASK_SIZE && (tmpPage = user_addr_to_page(current->mm, virt_addr)))
+     {
+         PDEBUG("INFO: User Address allocated by Application\n");        
+         tmp = (uint32)(virt_to_bus(page_address(tmpPage)) + ((uint32)virt_addr & (PAGE_SIZE -1)));
+@@ -821,7 +799,7 @@
+ #else
+ int32 User_Space_Check(pvoid pData, uint32 Size)
+ {
+-    return access_ok(VERIFY_WRITE, pData, Size);
++    return access_ok(pData, Size);
+ 
+ }
+ #endif
+@@ -913,26 +891,14 @@
+ 
+ #else
+ 
+-    down_write((struct rw_semaphore *)&current->mm->mmap_sem);
+-
+-	#ifdef EM8620
+-
+-    virtual_addr = do_mmap( File, 0, NumBytes,
+-                            PROT_READ, MAP_PRIVATE,
+-                            PhysAddr);
+-	#else
+-    
+-    virtual_addr = do_mmap( File, 0, NumBytes,
++    /* 6.12: do_mmap は mmap_lock を呼び出し側が取る内部関数になったので、輸出されている vm_mmap(内部でロックする)を使う */
++    virtual_addr = vm_mmap( File, 0, NumBytes,
+                             PROT_READ|PROT_WRITE, MAP_SHARED,
+                             PhysAddr);
+ 
+-	#endif
+-
+-    up_write((struct rw_semaphore *)&current->mm->mmap_sem);
+-
+     *((puint32)VirtualAddr) = 0;
+ 
+-    if (virtual_addr > -1024UL)
++    if (IS_ERR_VALUE(virtual_addr))
+     {
+         // Real error
+         retval = (int32)virtual_addr;
+@@ -1011,15 +977,17 @@
+     PDEBUG("<1>Boxster in Unmap_Kernel_To_User\n");
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
+-	retval = do_munmap( current->mm, (uint32) VirtualAddr, NumBytes);
++        if (!current->mm)
++            return FILE_SUCCESS;
++        retval = vm_munmap( (unsigned long) VirtualAddr, NumBytes);
+ 
+ #else
+ 
+ #if defined(ABOVE_2_4_20)
+-	retval = do_munmap( current->mm, (uint32) VirtualAddr, NumBytes);
++	retval = vm_munmap( (unsigned long) VirtualAddr, NumBytes);
+ #else
+ #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 4, 20)
+-	retval = do_munmap( current->mm, (uint32) VirtualAddr, NumBytes);
++	retval = vm_munmap( (unsigned long) VirtualAddr, NumBytes);
+ #else
+     // equal or less than 2.4.20
+     retval = do_munmap( current->mm, (uint32) VirtualAddr, NumBytes, 0);
+@@ -1218,17 +1186,14 @@
+         return OS_FAILURE;
+     }
+ 
+-    down_read(&current->mm->mmap_sem);
++    /* 6.12: get_user_pages(start, nr_pages, gup_flags, pages)。mmap_lock は呼び出し側が取る。書き込み可で固定(FOLL_FORCE は元のコードの force=1) */
++    mmap_read_lock(current->mm);
+     res = get_user_pages(
+-            current,
+-            current->mm,
+             UserBuf,
+             iobuf->nr_pages,
+-            1,      /* Enable write */
+-            1,      /* Force it */
+-            iobuf->maplist,
+-            NULL);
+-    up_read(&current->mm->mmap_sem);
++            FOLL_WRITE | FOLL_FORCE,
++            iobuf->maplist);
++    mmap_read_unlock(current->mm);
+ 
+     /* Errors and no page mapped should return here */
+     if (res < iobuf->nr_pages)
+@@ -1732,6 +1697,13 @@
+ 
+ }
+ 
++int sleep_current_thread_on_interrupt_timeout(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ, uint32 timeout_ms)
++{
++    long ret = wait_event_timeout(pWaitQ->wait_queue_head, pWaitQ->condition_variable,
++                                  msecs_to_jiffies(timeout_ms));
++    return (ret > 0) ? 1 : 0;
++}
++
+ 
+ /***************************************************************************
+  *
+@@ -1808,6 +1780,55 @@
+ }
+ 
+ 
++#ifdef LINUX
++/*
++ * 6.12 のタイマーは、コールバックに struct timer_list * を渡し、data メンバーが無い。元のドライバは (関数, data=pXcode) を渡すので、
++ * タイマーのアドレスから (関数, data) を引く小さな表を持つ(タイマーは pXcode の中に埋め込まれていて、数は少ない)。
++ */
++struct xc_timer_ent {
++    struct timer_list *t;
++    void (*fn)(unsigned long);
++    unsigned long data;
++};
++static struct xc_timer_ent xc_timer_tab[32];
++static DEFINE_SPINLOCK(xc_timer_lock);
++
++static void xc_timer_cb(struct timer_list *t)
++{
++    void (*fn)(unsigned long) = NULL;
++    unsigned long data = 0;
++    unsigned long fl;
++    int i;
++
++    spin_lock_irqsave(&xc_timer_lock, fl);
++    for (i = 0; i < ARRAY_SIZE(xc_timer_tab); i++)
++        if (xc_timer_tab[i].t == t) { fn = xc_timer_tab[i].fn; data = xc_timer_tab[i].data; break; }
++    spin_unlock_irqrestore(&xc_timer_lock, fl);
++    if (fn)
++        fn(data);
++}
++
++void xc_timer_start(struct timer_list *t, void (*fn)(unsigned long), unsigned long data, unsigned long expires)
++{
++    unsigned long fl;
++    int i, free = -1;
++    bool initialized = false;
++
++    spin_lock_irqsave(&xc_timer_lock, fl);
++    for (i = 0; i < ARRAY_SIZE(xc_timer_tab); i++) {
++        if (xc_timer_tab[i].t == t) { free = i; initialized = true; break; }
++        if (free < 0 && !xc_timer_tab[i].t) free = i;
++    }
++    if (free >= 0) {
++        xc_timer_tab[free].t = t; xc_timer_tab[free].fn = fn; xc_timer_tab[free].data = data;
++    }
++    spin_unlock_irqrestore(&xc_timer_lock, fl);
++    if (!initialized)
++        timer_setup(t, xc_timer_cb, 0);
++    mod_timer(t, expires);
++}
++#endif
++
+ /***************************************************************************
+  *
+  *  FUNCTION:       Submit_Timer_Tasklet()
+@@ -1851,11 +1872,8 @@
+         msecDelay = 1;
+     }
+ 
+-    init_timer((struct timer_list *)Timer);
+-    ((struct timer_list *)Timer)->function = DpcTasklet;
+-    ((struct timer_list *)Timer)->data = (uint) pXcode;
+-    ((struct timer_list *)Timer)->expires = jiffies + msecDelay;
+-    add_timer((struct timer_list *)Timer);
++    /* 6.12: タイマーのコールバックは struct timer_list * を受け取る。元の DpcTasklet(unsigned long data) を、data=pXcode で呼ぶ薄いラッパーを挟む */
++    xc_timer_start((struct timer_list *)Timer, (void (*)(unsigned long))DpcTasklet, (unsigned long) pXcode, jiffies + msecDelay);
+ 
+     //PDEBUG("add timer expire = %d jiffies, HZ=%d\n", msecDelay, HZ);
+ 
+@@ -2381,7 +2399,7 @@
+ 
+     uint32 retval;
+ 
+-    if (access_ok(VERIFY_WRITE, pUser, NumBytes) == 0)
++    if (access_ok(pUser, NumBytes) == 0)
+     {
+         return OS_FAILURE;
+     }
+@@ -2415,7 +2433,7 @@
+ 
+     uint32 retval;
+ 
+-    if (access_ok(VERIFY_WRITE, pUser, NumBytes) == 0)
++    if (access_ok(pUser, NumBytes) == 0)
+     {
+         return OS_FAILURE;
+     }
+diff -ruN a b
+--- a/kdrv/drv/dma.c
++++ b/kdrv/drv/dma.c
+@@ -2057,6 +2057,8 @@
+                     goto dma_submit_exit;
+ 
+ #ifdef XC4_VIPER
++                {
++                uint32 dma_mutex_wait = 0;
+                 while (((temp_reg_val >> XC_INDIRECT_DMA0_MUTEX_ID_SHIFT) & 0xF) != XC_INDIRECT_DMA0_INTERLOCK_DRV_ID)
+                 {
+                     if (MMR_WRITE_CHECK (pXcode, XC_INDIRECT_DMA0_MUTEX, ((XC_INDIRECT_DMA0_INTERLOCK_DRV_ID & 0xF) << XC_INDIRECT_DMA0_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+@@ -2065,7 +2067,13 @@
+                     if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_INDIRECT_DMA0_MUTEX) == RET_NODEVICE)
+                     goto dma_submit_exit;
+ 
+-                    //PDEBUG("DMA (Get Mutex) ---> XC_MIPS_INTERLOCK15 = %lx \n", temp_reg_val);
++                    if (++dma_mutex_wait >= 50000) {
++                        PERROR("dma_mutex_fix: dma.c XC_INDIRECT_DMA0_MUTEX timeout (val=0x%08x)\n", temp_reg_val);
++                        retval = RET_NODEVICE;
++                        goto dma_submit_exit;
++                    }
++                    udelay(1);
++                }
+                 }
+ #else //#ifdef XC4_VIPER
+                 while (temp_reg_val != (0x80000000|XC_INDIRECT_DMA0_INTERLOCK_DRV_ID))
+diff -ruN a b
+--- a/kdrv/drv/dmacamino.c
++++ b/kdrv/drv/dmacamino.c
+@@ -1232,15 +1232,22 @@
+                 goto dma_submit_exit;
+ 
+ #ifdef XC4_VIPER
++            {
++            uint32 dma_mutex_wait = 0;
+             while (((temp_reg_val >> XC_INDIRECT_DMA0_MUTEX_ID_SHIFT) & 0xF) != XC_INDIRECT_DMA0_INTERLOCK_DRV_ID)
+             {
+                 if (MMR_WRITE_CHECK (pXcode, XC_INDIRECT_DMA0_MUTEX, ((XC_INDIRECT_DMA0_INTERLOCK_DRV_ID & 0xF) << XC_INDIRECT_DMA0_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+-                    goto dma_submit_exit;
++                    return RET_NODEVICE;
+ 
+                 if (MMR_READ_CHECK (pXcode, &temp_reg_val, XC_INDIRECT_DMA0_MUTEX) == RET_NODEVICE)
+-                    goto dma_submit_exit;
++                    return RET_NODEVICE;
+ 
+-                //PDEBUG("DMA (Get Mutex) ---> XC_MIPS_INTERLOCK15 = %lx \n", temp_reg_val);
++                if (++dma_mutex_wait >= 50000) {
++                    PERROR("dma_mutex_fix: dmacamino.c XC_INDIRECT_DMA0_MUTEX timeout (val=0x%08x)\n", temp_reg_val);
++                    return RET_NODEVICE;
++                }
++                udelay(1);
++            }
+             }
+ #else //#ifdef XC4_VIPER
+             while (temp_reg_val != (0x80000000|XC_INDIRECT_DMA0_INTERLOCK_DRV_ID))
+@@ -2019,10 +2026,18 @@
+ 
+     temp = MMR_READ(XC_DIRECT_DMAB_MUTEX);
+ #ifdef XC4_VIPER
++    {
++    uint32 dmab_wait = 0;
+     while (((temp >> XC_DIRECT_DMAB_MUTEX_ID_SHIFT) & 0xF) != XC_DIRECT_DMAB_INTERLOCK_DRV_ID)
+     {
+         MMR_WRITE(XC_DIRECT_DMAB_MUTEX, ((XC_DIRECT_DMAB_INTERLOCK_DRV_ID & 0xF) << XC_DIRECT_DMAB_MUTEX_ID_SHIFT));
+         temp = MMR_READ(XC_DIRECT_DMAB_MUTEX);
++        if (++dmab_wait >= 50000) {
++            PERROR("dma_mutex_fix: dmacamino.c XC_DIRECT_DMAB_MUTEX timeout (val=0x%08x)\n", temp);
++            return 0;
++        }
++        udelay(1);
++    }
+     }
+ #else //#ifdef XC4_VIPER
+     while (temp != (0x80000000 | XC_DIRECT_DMAB_INTERLOCK_DRV_ID))
+@@ -2043,7 +2058,16 @@
+     MMR_WRITE(XC_DMA_DIRECT_LSRC_B, addrSrcHost);
+     MMR_WRITE(XC_DMA_DIRECT_DMACMD_B, command);
+ 
+-    while (MMR_READ(XC_DMA_STATUS) & XC_DMA_STATUS_DIRECT_B_MASK);
++    {
++        uint32 dmab_busy_wait = 0;
++        while (MMR_READ(XC_DMA_STATUS) & XC_DMA_STATUS_DIRECT_B_MASK) {
++            if (++dmab_busy_wait >= 50000) {
++                PERROR("dma_mutex_fix: dmacamino.c XC_DMA_STATUS_DIRECT_B_MASK timeout\n");
++                break;
++            }
++            udelay(1);
++        }
++    }
+     
+     // unlock direct dma channel 0
+     temp = MMR_READ(XC_DIRECT_DMAB_MUTEX);
+diff -ruN a b
+--- a/kdrv/drv/gpio.c
++++ b/kdrv/drv/gpio.c
+@@ -166,13 +166,21 @@
+ 	if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 		goto gpio_setoutputmode_exit;
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_setoutputmode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_setoutputmode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_setoutputmode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_setoutputmode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER
+ 	while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+ 	{
+@@ -842,13 +850,21 @@
+ 	if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 		goto gpio_writemode_exit;
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_writemode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_writemode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_writemode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_writemode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER	
+ 	while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+ 	{
+@@ -1516,13 +1532,21 @@
+ 	if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 		goto gpio_readmode_exit;
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_readmode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_readmode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_readmode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_readmode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER	
+ 	while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+ 	{
+@@ -2166,13 +2190,21 @@
+         goto gpio_setinputmode_exit;
+ 
+ #ifdef XC4_VIPER
++    {
++    uint32 gpio_wait = 0;
+     while (((reg_val >> XC_GPIO_HW_MUTEX_ID_SHIFT) & 0xF) != XC_GPIO_INTERLOCK_DRV_ID)
+     {
+ 		if (MMR_WRITE_CHECK (pXcode, XC_GPIO_HW_MUTEX, ((XC_GPIO_INTERLOCK_DRV_ID & 0xF) << XC_GPIO_HW_MUTEX_ID_SHIFT)) == RET_NODEVICE)
+ 			goto gpio_setinputmode_exit;
+ 		if (MMR_READ_CHECK (pXcode, &reg_val, XC_GPIO_HW_MUTEX) == RET_NODEVICE)
+ 			goto gpio_setinputmode_exit;
++        if (++gpio_wait >= 50000) {
++            PERROR("gpio_mutex_fix: gpio_setinputmode_exit XC_GPIO_HW_MUTEX timeout (val=0x%08x)\n", reg_val);
++            goto gpio_setinputmode_exit;
++        }
++        udelay(1);
+    	}
++    }
+ #else //#ifdef XC4_VIPER	
+     while (reg_val != (0x80000000|XC_GPIO_INTERLOCK_DRV_ID))
+     {
+diff -ruN a b
+--- a/kdrv/drv/i2c.c
++++ b/kdrv/drv/i2c.c
+@@ -34,6 +34,10 @@
+ 
+ void I2cCommandCompleteCallBack(PXCODEDEV pXcode, pvoid pI2cBuffer, uint32 temp, uint32 temp1);
+ 
++/* NASNE Fix C (2026-11-22): stuck-current reaping and bus recovery. */
++static void i2c_fixc_housekeeping(PXCODEDEV pXcode);
++static void i2c_recover_timedout_block(PXCODEDEV pXcode, uint32 i2cblock);
++
+ /******************************************************************************
+  * Function:                                                                  *
+  * int32 I2cCommand(pvoid Os_File_Data , PLINUXUSERCLIENT File_Data,          *
+@@ -164,6 +168,7 @@
+ 
+     pioctl = pi2cData->pioctl;
+ 
++    PDEBUG("I2cCommandCompleteCallBack: buf %p is_complete %d\n", pI2cBuffer, pi2cData->is_complete);
+     pioctl->ioctl_header.return_value = pi2cData->is_complete;
+     byte_copy ((puint8)&pioctl->data_array, (puint8)&pi2cData->data_array, sizeof(uint8)*I2CFIFOBYTESMAX);
+ 
+@@ -224,6 +229,9 @@
+     pXcode->ProcI2cComQueue[0].i2c_reg_offsets.int_status_i2c_xferdone_mask |= XC_PPC_INT_STATUS_I2C0_ARB_FAIL_MASK|
+                                                                                XC_PPC_INT_STATUS_I2C0_BUSY_ERROR_MASK;
+     pXcode->ProcI2cComQueue[0].current_completed = IOCTL_RET_NOT_USED;
++    pXcode->ProcI2cComQueue[0].current_submit_stamp = 0;
++    pXcode->ProcI2cComQueue[0].recovery_pending = 0;
++    pXcode->ProcI2cComQueue[0].recovery_busy_seen = 0;
+ 
+     pXcode->ProcI2cComQueue[1].i2c_reg_offsets.command_reg_offset = XC_I2C1_COMMAND;
+     pXcode->ProcI2cComQueue[1].i2c_reg_offsets.config_reg_offset = XC_I2C1_CONFIG ;
+@@ -234,6 +242,9 @@
+     pXcode->ProcI2cComQueue[1].i2c_reg_offsets.int_status_i2c_xferdone_mask |= XC_PPC_INT_STATUS_I2C1_ARB_FAIL_MASK|
+                                                                                XC_PPC_INT_STATUS_I2C1_BUSY_ERROR_MASK;
+     pXcode->ProcI2cComQueue[1].current_completed = IOCTL_RET_NOT_USED;
++    pXcode->ProcI2cComQueue[1].current_submit_stamp = 0;
++    pXcode->ProcI2cComQueue[1].recovery_pending = 0;
++    pXcode->ProcI2cComQueue[1].recovery_busy_seen = 0;
+ 
+ if(pXcode->InitMemoryStruct.DoDriverChipInit)
+ {
+@@ -400,6 +411,15 @@
+     uint32 waitcount = 0, waitcount2 = 0;
+ #endif
+ 
++    /* NASNE Fix C: housekeeping (stuck-current reaping and pending bus
++       recovery) runs at the head of every submit, before the submit lock
++       is taken. Every submit traverses this point, including the
++       recursive submit from i2c_process_queue's queue-pop path, so a
++       stranded current is reaped by the next I2C activity on the device
++       even without the periodic reaper work. Must stay in process
++       context with no I2C lock held; all live callers satisfy this. */
++    i2c_fixc_housekeeping(pXcode);
++
+     if (pI2cDataComBuffer->i2c_block_number >= I2CBLOCKMAX || pI2cDataComBuffer->rop >= I2CCMDMAX)
+     {
+         pI2cDataComBuffer->is_complete = IOCTL_RET_TIMEDOUT;
+@@ -516,6 +536,8 @@
+         pXcode->ProcI2cComQueue[i2cblock].pcurrent_i2c_data_com = pI2cDataComBuffer;
+ 
+         pXcode->ProcI2cComQueue[i2cblock].current_completed = IOCTL_RET_CMD_PROCESSING;
++        pXcode->ProcI2cComQueue[i2cblock].current_submit_stamp = Get_10ms_Time_Stamp(pXcode);
++        PDEBUG("i2c_submit_command: direct submit block %d buf %p\n", i2cblock, pI2cDataComBuffer);
+ 
+         //first reset the hw read and write pointers
+         //reset not required for spyder
+@@ -673,12 +695,14 @@
+ #endif
+             checkdpc = 0;
+         }
++        PDEBUG("i2c_submit_command: poll exit block %d completed %d buf %p\n", i2cblock, pXcode->ProcI2cComQueue[i2cblock].current_completed, pI2cDataComBuffer);
+         checkdpc = 1;
+ #endif // SERIALIZEI2C
+     }  // end if (pXcode->ProcI2cComQueue[i2cblock].pcurrent_i2c_data_com == NULL)
+     else
+     {
+         retval = i2c_insert_into_queue(pXcode, pI2cDataComBuffer);
++        PDEBUG("i2c_submit_command: queued block %d buf %p retval %d\n", i2cblock, pI2cDataComBuffer, retval);
+     }
+ 
+ 
+@@ -703,6 +727,7 @@
+         pI2cDataComBuffer->is_complete = IOCTL_RET_SUBMIT_BUFFER_FULL;
+         pXcode->ProcI2cComQueue[i2cblock].pcurrent_i2c_data_com = NULL;
+         pXcode->ProcI2cComQueue[i2cblock].current_completed = IOCTL_RET_NOT_USED;
++        pXcode->ProcI2cComQueue[i2cblock].current_submit_stamp = 0;
+     }
+ 
+ #else // #ifndef HW_I2C
+@@ -769,10 +794,12 @@
+             Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+ 
+             if ((pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_COMPLETE) ||
+-                (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_FAIL_HW_ERROR))
++                (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_FAIL_HW_ERROR) ||
++                (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_TIMEDOUT))
+             {
+                 pXcode->i2c_semaphore--;
+ 
++                PDEBUG("i2c_process_queue: completing block %d completed %d buf %p\n", count1, pXcode->ProcI2cComQueue[count1].current_completed, pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com);
+                 pcurrentdatabuffer = pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com;
+                 i2cfunccallback = pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com->call_back;
+                 pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com->is_complete = IOCTL_RET_CMD_COMPLETE;
+@@ -792,7 +819,22 @@
+                     //return RET_NODEVICE;
+                 }
+ #endif
+-                if (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_FAIL_HW_ERROR)
++                if (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_TIMEDOUT)
++                {
++                    // NASNE (2026-11-18): the submitter's poll marks a transfer
++                    // whose completion indication never arrived as TIMEDOUT and
++                    // calls this function, but the stock code only completes
++                    // COMPLETE / FAIL_HW_ERROR currents. The TIMEDOUT current
++                    // therefore stayed "current" forever: every later transfer
++                    // on the block queued behind it and its ioctl sleeper never
++                    // woke (reproduced on hardware, fe_tune I2C write wedge).
++                    // Complete it as a HW timeout error and clean up the
++                    // block's hardware state (NASNE Fix C), mirroring the
++                    // FAIL_HW_ERROR path below.
++                    i2c_recover_timedout_block(pXcode, count1);
++                    pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com->is_complete = IOCTL_RET_CMD_HW_TIMED_OUT_ERROR;
++                }
++                else if (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_FAIL_HW_ERROR)
+                 {
+ #ifdef VIXS_USBD
+                     PDEBUG("Process I2C -- IOCTL_RET_CMD_FAIL_HW_ERROR (1)\n");  
+@@ -935,6 +977,7 @@
+ 
+                 pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com = NULL;
+                 pXcode->ProcI2cComQueue[count1].current_completed = IOCTL_RET_NOT_USED;
++                pXcode->ProcI2cComQueue[count1].current_submit_stamp = 0;
+ 
+                 if (pXcode->ProcI2cComQueue[count1].i2c_func_call_buffer[pXcode->ProcI2cComQueue[count1].tail].pi2c_data_com_buffer != NULL)
+                 {
+@@ -980,6 +1023,7 @@
+ 
+         pXcode->ProcI2cComQueue[BlockId].pcurrent_i2c_data_com = NULL;
+         pXcode->ProcI2cComQueue[BlockId].current_completed = IOCTL_RET_NOT_USED;
++        pXcode->ProcI2cComQueue[BlockId].current_submit_stamp = 0;
+ 
+         Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
+ 
+@@ -1145,6 +1189,27 @@
+                 if (MMR_WRITE_CHECK(pXcode, XC_PPC_INT_STATUS, temp1) == RET_NODEVICE)
+                         return RET_NODEVICE;
+             }
++            else
++            {
++                /* NASNE Fix C revised (2026-11-22): the block's
++                   completion bits are set but no transfer is current
++                   on the block -- an orphan indication, e.g. the
++                   completion of a transfer that the reaper had
++                   force-completed arriving late. The stock code
++                   cleared the bits only when a current existed, so
++                   an orphan bit was never cleared; the PPC interrupt
++                   is level triggered, so the handler then re-entered
++                   forever and starved the CPU (interrupt storm, see
++                   issue-replies 41.3). Clearing the bits is the
++                   ISR's job regardless of current; the state
++                   attribution above stays current-only. */
++                i2c_fixc_orphan_count[count]++;
++                printk("xcode4drv: i2c orphan bits: block %d status 0x%08x mask 0x%08x with no current, cleared by ISR (orphan #%u)\n",
++                       (int)count, temp, temp1,
++                       i2c_fixc_orphan_count[count]);
++                if (MMR_WRITE_CHECK(pXcode, XC_PPC_INT_STATUS, temp1) == RET_NODEVICE)
++                        return RET_NODEVICE;
++            }
+ 
+         }
+     }
+@@ -1822,3 +1887,431 @@
+     return 1;
+ }
+ 
++
++/***************************************************************************
++ *
++ *  NASNE Fix C revised (2026-11-22): instrumentation counters.
++ *
++ *  i2c_fixc_reap_count      - currents the reaper marked TIMEDOUT
++ *  i2c_fixc_defer_count     - reap passes that found the block's
++ *                             completion bits already set in
++ *                             XC_PPC_INT_STATUS and deferred to the
++ *                             interrupt path instead of forcing
++ *  i2c_fixc_orphan_count[b] - completion bits that
++ *                             Clear_I2c_Interrupts() found set with
++ *                             no current on block b (the ISR clears
++ *                             them now; see there)
++ *  i2c_fixc_irq_count       - top-level interrupt filter entries
++ *                             (incremented in drv/Os_Linux_Init.c)
++ *  i2c_fixc_ppc_reset_count - stage-2 PPC soft resets applied
++ *
++ *  The driver drives a single device, so plain globals suffice. A
++ *  1 s heartbeat printk of these counters runs in verification
++ *  builds (DEBUG_LINUX); see i2c_fixc_hb_fn() below.
++ *
++ */
++uint32 i2c_fixc_reap_count;
++uint32 i2c_fixc_defer_count;
++uint32 i2c_fixc_orphan_count[I2CBLOCKMAX];
++uint32 i2c_fixc_irq_count;
++uint32 i2c_fixc_ppc_reset_count;
++
++
++/***************************************************************************
++ *
++ *  FUNCTION:       i2c_recover_timedout_block(pXcode, i2cblock)
++ *
++ *  DESCRIPTION:    NASNE Fix C (2026-11-22): hardware clean-up for a
++ *                  transfer that is being completed as a HW timeout.
++ *                  Called from i2c_process_queue() with the submit lock
++ *                  held; only register writes are allowed here (no
++ *                  sleeping).
++ *
++ *                  - Clear the block's pending completion indications
++ *                    (XFERDONE / ARB_FAIL / BUSY_ERROR) in
++ *                    XC_PPC_INT_STATUS, so that a completion indication
++ *                    of the dead transfer, if it ever shows up late,
++ *                    cannot be attributed to the next current command.
++ *                  - Reset the block's read pointer, mirroring the
++ *                    FAIL_HW_ERROR path in i2c_process_queue().
++ *                  - Mark the block recovery_pending: before the block
++ *                    is used again, process context checks whether the
++ *                    bus is stuck busy and resets it if so
++ *                    (i2c_apply_pending_recovery()).
++ *
++ *  PARAMETERS:     pXcode - device context
++ *                  i2cblock - I2C block number
++ *
++ */
++static void i2c_recover_timedout_block(PXCODEDEV pXcode, uint32 i2cblock)
++{
++    MMR_WRITE_CHECK(pXcode, XC_PPC_INT_STATUS,
++                    pXcode->ProcI2cComQueue[i2cblock].i2c_reg_offsets.int_status_i2c_xferdone_mask);
++    MMR_WRITE_CHECK(pXcode, pXcode->ProcI2cComQueue[i2cblock].i2c_reg_offsets.read_reg_offset, 0);
++    pXcode->ProcI2cComQueue[i2cblock].recovery_pending = 1;
++    pXcode->ProcI2cComQueue[i2cblock].recovery_busy_seen = 0;
++}
++
++
++/***************************************************************************
++ *
++ *  FUNCTION:       i2c_reap_stuck_currents(pXcode)
++ *
++ *  DESCRIPTION:    NASNE Fix C (2026-11-22): reap "current" I2C commands
++ *                  whose completion chain has died. Revised the same
++ *                  day (issue-replies 41.5); the mechanism description
++ *                  below replaces the original Fix C text, whose
++ *                  premise (a submitter busy-poll drives the
++ *                  completion chain on this build) did not hold
++ *                  (issue-replies 41.1).
++ *
++ *                  Issue #12 wedge: on this build the completion
++ *                  chain is interrupt driven -- hardware interrupt ->
++ *                  I2c_Isr -> Clear_I2c_Interrupts advances
++ *                  current_completed -> Submit_Dpc_Tasklet ->
++ *                  I2c_Dpc_Tasklet (softirq) -> i2c_process_queue
++ *                  finishes the command and fires the completion
++ *                  callback that wakes the ioctl sleeper in
++ *                  Boxster_Ioctl's FILE_PENDING wait. An I2C transfer
++ *                  whose completion indication never reaches
++ *                  XC_PPC_INT_STATUS therefore stalls as the queue
++ *                  "current" in IOCTL_RET_CMD_PROCESSING forever: the
++ *                  tasklet is never scheduled for it, every later
++ *                  command on the block queues behind it, and the
++ *                  sleeper is never woken. On hardware the stranded
++ *                  current was observed in IOCTL_RET_CMD_PROCESSING
++ *                  (the Fix B watchdog printk, 2026-11-18), i.e. it
++ *                  never passed a polling timeout, so completing
++ *                  TIMEDOUT currents (Fix A) alone does not reach it.
++ *
++ *                  The reaper only marks: under the submit lock, a
++ *                  current still in PROCESSING older than
++ *                  I2C_REAP_TIMEOUT_STAMPS is marked
++ *                  IOCTL_RET_TIMEDOUT, and the regular DPC tasklet is
++ *                  scheduled so the completion itself runs in exactly
++ *                  the same context and order as a hardware
++ *                  completion (i2c_process_queue finishes it with
++ *                  IOCTL_RET_CMD_HW_TIMED_OUT_ERROR, Fix A). The
++ *                  reaper never calls i2c_process_queue directly.
++ *                  Before marking, the block's bits in
++ *                  XC_PPC_INT_STATUS are checked: if a completion
++ *                  indication is already present, the interrupt path
++ *                  is about to advance the current, so the reaper
++ *                  only schedules the tasklet and leaves the state
++ *                  alone (a late completion must not be turned into
++ *                  a forced timeout; orphan bits are the ISR's job,
++ *                  see Clear_I2c_Interrupts).
++ *
++ *                  This function must be called from process context
++ *                  with no I2C lock held. It replaces the Fix B
++ *                  tasklet watchdog.
++ *
++ *  PARAMETERS:     pXcode - device context
++ *
++ */
++void i2c_reap_stuck_currents(PXCODEDEV pXcode)
++{
++    uint32 count1;
++    uint32 irql;
++    uint32 now;
++    int32  age;
++    uint32 kick;
++    uint32 status;
++
++    for (count1 = 0; count1 < I2CBLOCKMAX; count1++)
++    {
++        kick = 0;
++
++        Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++
++        if (pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com != NULL)
++        {
++            if (pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_TIMEDOUT)
++            {
++                /* the timeout was marked but the completion did not
++                   run; drive it through the regular tasklet path */
++                kick = 1;
++            }
++            else if ((pXcode->ProcI2cComQueue[count1].current_completed == IOCTL_RET_CMD_PROCESSING) &&
++                     (pXcode->ProcI2cComQueue[count1].current_submit_stamp != 0))
++            {
++                now = Get_10ms_Time_Stamp(pXcode);
++                age = (int32)(now - pXcode->ProcI2cComQueue[count1].current_submit_stamp);
++
++                if (age >= I2C_REAP_TIMEOUT_STAMPS)
++                {
++                    /* NASNE Fix C revised: if the block's completion
++                       bits are already set in XC_PPC_INT_STATUS, the
++                       real completion is imminent and the interrupt
++                       path is about to advance this current; do not
++                       turn it into a forced timeout. */
++                    status = 0;
++                    if (MMR_READ_CHECK(pXcode, &status, XC_PPC_INT_STATUS) != RET_NODEVICE)
++                        status &= pXcode->ProcI2cComQueue[count1].i2c_reg_offsets.int_status_i2c_xferdone_mask;
++                    else
++                        status = 0;
++
++                    if (status)
++                    {
++                        printk("xcode4drv: i2c reap: block %d current %p stuck in PROCESSING for %d ms but completion bits 0x%08x already set, deferring to interrupt path\n",
++                               (int)count1,
++                               pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com,
++                               (int)(age * 10),
++                               status);
++                        i2c_fixc_defer_count++;
++                        kick = 1;
++                    }
++                    else
++                    {
++                        printk("xcode4drv: i2c reap: block %d current %p stuck in PROCESSING for %d ms, forcing timeout completion\n",
++                               (int)count1,
++                               pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com,
++                               (int)(age * 10));
++                        pXcode->ProcI2cComQueue[count1].current_completed = IOCTL_RET_TIMEDOUT;
++                        i2c_fixc_reap_count++;
++                        kick = 1;
++                    }
++                }
++            }
++        }
++
++        Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++
++        if (kick)
++        {
++            /* the completion runs through the regular DPC tasklet
++               (I2c_Dpc_Tasklet -> i2c_process_queue), in the same
++               context and order as a hardware completion; it is
++               never called directly from this process context */
++            Submit_Dpc_Tasklet(pXcode, pXcode->KdpcI2c);
++        }
++    }
++}
++
++
++/***************************************************************************
++ *
++ *  FUNCTION:       i2c_apply_pending_recovery(pXcode)
++ *
++ *  DESCRIPTION:    NASNE Fix C (2026-11-22): second stage of the
++ *                  timeout clean-up. After a transfer on a block was
++ *                  completed as a HW timeout (i2c_recover_timedout_
++ *                  block marks the block recovery_pending), check --
++ *                  from process context, with no transfer in flight on
++ *                  the block -- whether the bus is stuck busy. Only if
++ *                  the COMMAND register's BUS_BUSY bit (bit 29, common
++ *                  to both blocks) is seen set on two consecutive
++ *                  passes is the PPC soft reset applied, the same
++ *                  remedy xc_i2c_unwedge() uses at boot for a stuck
++ *                  I2C1 master. If the bus is not stuck, the pending
++ *                  flag is simply dropped: forced completions are
++ *                  normally followed by working transfers without any
++ *                  reset (hardware observation, 2026-11-18).
++ *
++ *  PARAMETERS:     pXcode - device context
++ *
++ */
++static void i2c_apply_pending_recovery(PXCODEDEV pXcode)
++{
++    uint32 count1;
++    uint32 irql;
++    uint32 pending;
++    uint32 busy_seen;
++    uint32 cmd;
++    uint32 sft;
++
++    for (count1 = 0; count1 < I2CBLOCKMAX; count1++)
++    {
++        Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++        pending = pXcode->ProcI2cComQueue[count1].recovery_pending;
++        if (!pending)
++        {
++            pXcode->ProcI2cComQueue[count1].recovery_busy_seen = 0;
++        }
++        else if (pXcode->ProcI2cComQueue[count1].pcurrent_i2c_data_com != NULL)
++        {
++            /* a transfer is in flight on this block; BUS_BUSY is
++               expected then, judge it only once the block is idle */
++            pending = 0;
++        }
++        Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++
++        if (!pending)
++            continue;
++
++        if (MMR_READ_CHECK(pXcode, &cmd, pXcode->ProcI2cComQueue[count1].i2c_reg_offsets.command_reg_offset) == RET_NODEVICE)
++            continue;
++
++        if (!(cmd & XC_I2C0_COMMAND_BUS_BUSY_MASK))
++        {
++            Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            pXcode->ProcI2cComQueue[count1].recovery_pending = 0;
++            pXcode->ProcI2cComQueue[count1].recovery_busy_seen = 0;
++            Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++            continue;
++        }
++
++        Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++        busy_seen = ++pXcode->ProcI2cComQueue[count1].recovery_busy_seen;
++        Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++
++        if (busy_seen < 2)
++            continue;
++
++        printk("xcode4drv: i2c reap: block %d bus stuck busy (cmd 0x%08x) after a timed-out transfer, applying PPC soft reset\n",
++               (int)count1, cmd);
++
++        if (MMR_READ_CHECK(pXcode, &sft, XC_PPC_SFT_RSTN) == RET_NODEVICE)
++            continue;
++        MMR_WRITE_CHECK(pXcode, XC_PPC_SFT_RSTN, sft & ~XC_PPC_SFT_RSTN_PPC_SFT_RSTN_MASK);
++        MilliSecond_Sleep(pXcode, 1);
++        MMR_WRITE_CHECK(pXcode, XC_PPC_SFT_RSTN, sft | XC_PPC_SFT_RSTN_PPC_SFT_RSTN_MASK);
++        MilliSecond_Sleep(pXcode, 100);
++        i2c_fixc_ppc_reset_count++;
++
++        if (MMR_READ_CHECK(pXcode, &cmd, pXcode->ProcI2cComQueue[count1].i2c_reg_offsets.command_reg_offset) == RET_NODEVICE)
++            continue;
++
++        Wait_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++        pXcode->ProcI2cComQueue[count1].recovery_busy_seen = 0;
++        if (!(cmd & XC_I2C0_COMMAND_BUS_BUSY_MASK))
++        {
++            pXcode->ProcI2cComQueue[count1].recovery_pending = 0;
++        }
++        else
++        {
++            printk("xcode4drv: i2c reap: block %d bus still busy after PPC soft reset (cmd 0x%08x), will retry\n",
++                   (int)count1, cmd);
++        }
++        Set_System_Event(pXcode, pXcode->I2cSubmitEvent, &irql);
++    }
++}
++
++
++/***************************************************************************
++ *
++ *  FUNCTION:       i2c_fixc_housekeeping(pXcode)
++ *
++ *  DESCRIPTION:    NASNE Fix C (2026-11-22): entry point for the
++ *                  stuck-current reaping and the pending bus recovery.
++ *                  Called from i2c_submit_command() entry (every I2C
++ *                  activity on the device) and from the periodic
++ *                  reaper work below. Process context, no I2C lock
++ *                  held.
++ *
++ *  PARAMETERS:     pXcode - device context
++ *
++ */
++static void i2c_fixc_housekeeping(PXCODEDEV pXcode)
++{
++    i2c_reap_stuck_currents(pXcode);
++    i2c_apply_pending_recovery(pXcode);
++}
++
++
++#ifdef LINUX
++/***************************************************************************
++ *
++ *  Periodic reaper (NASNE Fix C): a delayed work in process context
++ *  that runs the housekeeping every I2C_REAP_PERIOD_MS, so that a
++ *  stranded current is reaped even when no new I2C activity arrives.
++ *  The driver drives a single device, so the work and its device
++ *  pointer are kept in file-scope statics.
++ *
++ */
++static struct delayed_work i2c_reaper_work;
++static PXCODEDEV i2c_reaper_dev;
++static int i2c_reaper_armed;
++
++static void i2c_reaper_work_fn(struct work_struct *work)
++{
++    if (!i2c_reaper_armed || (i2c_reaper_dev == NULL))
++        return;
++
++    i2c_fixc_housekeeping(i2c_reaper_dev);
++
++    if (i2c_reaper_armed)
++        schedule_delayed_work(&i2c_reaper_work, (I2C_REAP_PERIOD_MS * HZ) / 1000);
++}
++
++#ifdef DEBUG_LINUX
++/***************************************************************************
++ *
++ *  Instrumentation heartbeat (NASNE Fix C revised, verification
++ *  builds only): every I2C_FIXC_HB_PERIOD_MS, printk the Fix C
++ *  counters so that an external kernel-log receiver (netconsole)
++ *  can bracket any stall or hang against the reap / orphan / IRQ
++ *  counts. The IRQ delta is per heartbeat interval; an interrupt
++ *  storm shows up as a huge delta followed by silence.
++ *
++ */
++static struct delayed_work i2c_fixc_hb_work;
++static int i2c_fixc_hb_armed;
++static uint32 i2c_fixc_hb_last_irq;
++
++static void i2c_fixc_hb_fn(struct work_struct *work)
++{
++    uint32 irq_now;
++
++    if (!i2c_fixc_hb_armed)
++        return;
++
++    irq_now = i2c_fixc_irq_count;
++    printk("xcode4drv: fixc hb: reap=%u defer=%u orphan=%u/%u irq=%u (+%u) ppcreset=%u\n",
++           i2c_fixc_reap_count,
++           i2c_fixc_defer_count,
++           i2c_fixc_orphan_count[I2CBLOCK0],
++           i2c_fixc_orphan_count[I2CBLOCK1],
++           irq_now,
++           irq_now - i2c_fixc_hb_last_irq,
++           i2c_fixc_ppc_reset_count);
++    i2c_fixc_hb_last_irq = irq_now;
++
++    if (i2c_fixc_hb_armed)
++        schedule_delayed_work(&i2c_fixc_hb_work, (I2C_FIXC_HB_PERIOD_MS * HZ) / 1000);
++}
++
++static void i2c_fixc_hb_start(void)
++{
++    i2c_fixc_hb_last_irq = i2c_fixc_irq_count;
++    i2c_fixc_hb_armed = 1;
++    INIT_DELAYED_WORK(&i2c_fixc_hb_work, i2c_fixc_hb_fn);
++    schedule_delayed_work(&i2c_fixc_hb_work, (I2C_FIXC_HB_PERIOD_MS * HZ) / 1000);
++}
++
++static void i2c_fixc_hb_stop(void)
++{
++    i2c_fixc_hb_armed = 0;
++    cancel_delayed_work_sync(&i2c_fixc_hb_work);
++}
++#else /* DEBUG_LINUX */
++static void i2c_fixc_hb_start(void) { }
++static void i2c_fixc_hb_stop(void) { }
++#endif /* DEBUG_LINUX */
++#endif /* LINUX */
++
++
++void i2c_reaper_start(PXCODEDEV pXcode)
++{
++#ifdef LINUX
++    i2c_reaper_dev = pXcode;
++    i2c_reaper_armed = 1;
++    INIT_DELAYED_WORK(&i2c_reaper_work, i2c_reaper_work_fn);
++    schedule_delayed_work(&i2c_reaper_work, (I2C_REAP_PERIOD_MS * HZ) / 1000);
++    i2c_fixc_hb_start();
++#endif
++}
++
++
++void i2c_reaper_stop(void)
++{
++#ifdef LINUX
++    i2c_fixc_hb_stop();
++    i2c_reaper_armed = 0;
++    if (i2c_reaper_dev != NULL)
++    {
++        cancel_delayed_work_sync(&i2c_reaper_work);
++        i2c_reaper_dev = NULL;
++    }
++#endif
++}
+diff -ruN a b
+--- a/kdrv/drv/mips.c
++++ b/kdrv/drv/mips.c
+@@ -1746,6 +1746,97 @@
+ #endif
+ }
+ 
++/*
++ * nasne(Issue #14): 復号したファームの、チャンネルのオブジェクトのプール secondary の個数を増やす。
++ * 個数(既定 22)とバッファ(既定 0x5e000)の積を超えないようにバッファを縮め、後ろの配置を変えない。
++ * fw_secondary=0(既定)なら何もしない。書き換える前に元の値をすべて確かめ、1 つでも違えば何もしない。
++ */
++int fw_secondary = 0;
++static uint32 xc_fw_patch_secondary(PXCODEDEV pXcode, uint32 fb_offset)
++{
++    static const uint32 limm_off[4] = { 0x11295c, 0x112964, 0x112974, 0x11297c };
++    volatile uint32 *base = (volatile uint32 *)(fb_offset + (uint32_ptr)pXcode->pmmfb);
++    uint32 v, i, size;
++    if (fw_secondary <= 22 || fw_secondary > 0xff)
++        return OS_SUCCESS;
++    size = ((22 * 0x5e000) / fw_secondary) & ~0xfff;
++    if (READL_CHECK(pXcode, &v, base + 0x1128c8 / 4) == RET_NODEVICE || v != 0x73cfda16) {
++        PMSG("fw_secondary: unexpected %08x, not patched\n", v);
++        return OS_SUCCESS;
++    }
++    for (i = 0; i < 4; i++)
++        if (READL_CHECK(pXcode, &v, base + limm_off[i] / 4) == RET_NODEVICE || v != 0xe0000005) {
++            PMSG("fw_secondary: unexpected %x: %08x, not patched\n", limm_off[i], v);
++            return OS_SUCCESS;
++        }
++    for (i = 0; i < 4; i++)
++        if (WRITEL_CHECK(pXcode, ((size & 0xffff) << 16) | (size >> 16), base + limm_off[i] / 4) == RET_NODEVICE)
++            return RET_NODEVICE;
++    if (WRITEL_CHECK(pXcode, 0x73cfda00 | fw_secondary, base + 0x1128c8 / 4) == RET_NODEVICE)
++        return RET_NODEVICE;
++    PMSG("fw_secondary: secondary pool %d, buffer 0x%x\n", fw_secondary, size);
++    return OS_SUCCESS;
++}
++
++/*
++ * nasne: Drain XC_SCC0 FIFO (read 0x102c x64) before every T=1 TX at 0x268b1e
++ * via codecave at 0x2edff0, and shorten no-response retry timeout at 0x20bac0
++ * from 2000 ms (0x7d0) to 400 ms (0x190).
++ */
++static uint32 xc_fw_patch_scc0_fifo(PXCODEDEV pXcode, uint32 fb_offset)
++{
++    static const uint32 site_orig[5] = {
++        0x70cfb080, 0x3a14006d, 0x08011000, 0x1800e101, 0x13d40060
++    };
++    static const uint32 site_new[5] = {
++        0x0cd6b080, 0x78e04280, 0x78e078e0, 0x78e078e0, 0x13d478e0
++    };
++    static const uint32 cave_new[11] = {
++        0x006d70cf, 0x10003a14, 0x69210801, 0x00601800,
++        0x28001104, 0x000070c7, 0xd9400ff8, 0x08021034,
++        0x80412142, 0xffc207f8, 0x00007ee0
++    };
++    volatile uint32 *base = (volatile uint32 *)(fb_offset + (uint32_ptr)pXcode->pmmfb);
++    uint32 v, i;
++
++    for (i = 0; i < 5; i++) {
++        if (READL_CHECK(pXcode, &v, base + (0x268b1c / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++        if (v != site_orig[i]) {
++            PMSG("fw_scc0_fix: unexpected site[%u]=%08x, not patched\n", i, v);
++            return OS_SUCCESS;
++        }
++    }
++    for (i = 0; i < 11; i++) {
++        if (READL_CHECK(pXcode, &v, base + (0x2edff0 / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++        if (v != 0) {
++            PMSG("fw_scc0_fix: non-zero cave[%u]=%08x, not patched\n", i, v);
++            return OS_SUCCESS;
++        }
++    }
++    if (READL_CHECK(pXcode, &v, base + (0x20bac0 / 4)) == RET_NODEVICE)
++        return RET_NODEVICE;
++    if (v != 0x07d00000) {
++        PMSG("fw_scc0_fix: unexpected timeout=%08x, not patched\n", v);
++        return OS_SUCCESS;
++    }
++
++    for (i = 0; i < 11; i++) {
++        if (WRITEL_CHECK(pXcode, cave_new[i], base + (0x2edff0 / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++    }
++    for (i = 0; i < 5; i++) {
++        if (WRITEL_CHECK(pXcode, site_new[i], base + (0x268b1c / 4) + i) == RET_NODEVICE)
++            return RET_NODEVICE;
++    }
++    if (WRITEL_CHECK(pXcode, 0x01900000, base + (0x20bac0 / 4)) == RET_NODEVICE)
++        return RET_NODEVICE;
++
++    PMSG("fw_scc0_fix: patched TX FIFO drain + 400ms timeout\n");
++    return OS_SUCCESS;
++}
++
+ static uint32 Down_Load_Embedded_Secured_Mips_Prog(PXCODEDEV pXcode, uint32 fb_offset)
+ {
+     uint32  count;
+@@ -1792,6 +1883,10 @@
+ 		offset += temp;
+ 	}
+ 	PDEBUG("Decrypt mips code finished\n");
++	if (xc_fw_patch_secondary(pXcode, fb_offset) == RET_NODEVICE)
++		return RET_NODEVICE;
++	if (xc_fw_patch_scc0_fifo(pXcode, fb_offset) == RET_NODEVICE)
++		return RET_NODEVICE;
+  
+ 	return OS_SUCCESS;
+ }
+diff -ruN a b
+--- a/kdrv/drv/txcclose.c
++++ b/kdrv/drv/txcclose.c
+@@ -197,6 +197,14 @@
+ #endif
+ 
+     ph2m = (PMIPSDATACOMBUFFER)pOrigCmd;
++    Wait_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++    if (ph2m->pdrv_data == NULL || ph2m->pioctl == NULL)
++    {
++        Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++        PERROR("close_timeout_fix: late post_internal_flush ignored\n");
++        Free_Mips_Com_Buffer(pXcode, ph2m);
++        return;
++    }
+     pioctl = (PIOCTLSDEVCLOSE)ph2m->pioctl;
+     pdev = (pstrmdev)ph2m->pdrv_data;
+ 
+@@ -212,7 +220,8 @@
+         pqueue->condition_variable = 1;
+         wake_up_current_thread(pXcode, pqueue);
+ #endif
+-        Free_Mips_Com_Buffer(pXcode, ph2m);       
++        Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++        Free_Mips_Com_Buffer(pXcode, ph2m);
+         //MMFB_WRITE(0xC4, MMFB_READ(0xC4)+1);
+     }
+     else
+@@ -224,7 +233,8 @@
+         pqueue->condition_variable = 1;
+         wake_up_current_thread(pXcode, pqueue);
+ #endif
+-        Free_Mips_Com_Buffer(pXcode, ph2m);       
++        Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++        Free_Mips_Com_Buffer(pXcode, ph2m);
+     }
+ }
+ // post_internal_flush()
+@@ -234,7 +244,7 @@
+ // Function:    txc_internal_flush()
+ // Description: 
+ //-----------------------------------------------------------------
+-int txc_internal_flush(PXCODEDEV pXcode, PIOCTLSDEVCLOSE pioctl)
++int txc_internal_flush(PXCODEDEV pXcode, PIOCTLSDEVCLOSE pioctl, PMIPSDATACOMBUFFER *pph2m)
+ {
+     PMIPSDATACOMBUFFER  ph2m;
+     PIOCTLSDEVDATA      pcur;
+@@ -283,7 +293,14 @@
+     ph2m->pdrv_data = (pvoid)pcur;
+     ph2m->pioctl = (pvoid)pioctl;
+ 
+-    Submit_Mips_Com_Buffer(pXcode, ph2m);
++    if (pph2m)
++        *pph2m = ph2m;
++    if (Submit_Mips_Com_Buffer(pXcode, ph2m) != OS_SUCCESS)
++    {
++        if (pph2m)
++            *pph2m = NULL;
++        goto exit_txc_internal_flush;
++    }
+     return FILE_PENDING;
+ 
+ exit_txc_internal_flush:
+@@ -520,23 +537,24 @@
+             //Merge ends
+ #endif
+             
+-            txc_free_resources(pXcode, pdev, 0);
+-
+-            txc_unlock_dev_usr(pXcode, pdev, pirql);
+-            txc_release_dev(pXcode, pdev);
+-
+-            if(pdev->pioctl_close)
+-                pdev->pioctl_close->ioctl_header.return_value = IOCTL_RET_CMD_COMPLETE;
+-            else
+-                pdev->pioctl_close2->ioctl_header.return_value = IOCTL_RET_CMD_COMPLETE;
+-
+-            if(pdev->pioctl_close)
+             {
+-                Signal_User_Request_Complete(pXcode, NULL, (pvoid)pdev->pioctl_close, 0, 0);
+-            }
+-            else
+-            {
+-                Signal_User_Request_Complete(pXcode, NULL, (pvoid)pdev->pioctl_close2, 0, 0);            
++                PIOCTLBUFFERHEADER pclose_hdr = pdev->pioctl_close
++                    ? &pdev->pioctl_close->ioctl_header
++                    : (pdev->pioctl_close2 ? &pdev->pioctl_close2->ioctl_header : NULL);
++                pdev->pioctl_close = NULL;
++                pdev->pioctl_close2 = NULL;
++
++                txc_free_resources(pXcode, pdev, 0);
++
++                txc_unlock_dev_usr(pXcode, pdev, pirql);
++                txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
++                txc_release_dev(pXcode, pdev);
++
++                if (pclose_hdr)
++                {
++                    pclose_hdr->return_value = IOCTL_RET_CMD_COMPLETE;
++                    Signal_User_Request_Complete(pXcode, NULL, (pvoid)pclose_hdr, 0, 0);
++                }
+             }
+ 
+ 			if (pXcode->enable_idle_mode) {
+@@ -605,23 +623,24 @@
+ #endif                
+             //Merge ends
+         
+-            txc_free_resources(pXcode, pdev, 0);
+-
+-            txc_unlock_dev_dpc(pXcode, pdev, pirql);
+-            txc_release_dev(pXcode, pdev);
+-
+-            if(pdev->pioctl_close)
+-                pdev->pioctl_close->ioctl_header.return_value = IOCTL_RET_CMD_COMPLETE;
+-            else
+-                pdev->pioctl_close2->ioctl_header.return_value = IOCTL_RET_CMD_COMPLETE;
+-
+-            if(pdev->pioctl_close)
+             {
+-                Signal_User_Request_Complete(pXcode, NULL, (pvoid)pdev->pioctl_close, 0, 0);
+-            }
+-            else
+-            {
+-                Signal_User_Request_Complete(pXcode, NULL, (pvoid)pdev->pioctl_close2, 0, 0);            
++                PIOCTLBUFFERHEADER pclose_hdr = pdev->pioctl_close
++                    ? &pdev->pioctl_close->ioctl_header
++                    : (pdev->pioctl_close2 ? &pdev->pioctl_close2->ioctl_header : NULL);
++                pdev->pioctl_close = NULL;
++                pdev->pioctl_close2 = NULL;
++
++                txc_free_resources(pXcode, pdev, 0);
++
++                txc_unlock_dev_dpc(pXcode, pdev, pirql);
++                txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
++                txc_release_dev(pXcode, pdev);
++
++                if (pclose_hdr)
++                {
++                    pclose_hdr->return_value = IOCTL_RET_CMD_COMPLETE;
++                    Signal_User_Request_Complete(pXcode, NULL, (pvoid)pclose_hdr, 0, 0);
++                }
+             }
+ 
+ 			if (pXcode->enable_idle_mode) {
+@@ -667,6 +686,11 @@
+     PIOCTLSDEVDATA      pcur;
+ 
+     ph2m = (PMIPSDATACOMBUFFER)pOrigCmd;
++    if (ph2m->pdrv_data == NULL || ph2m->pioctl == NULL)
++    {
++        PERROR("close_timeout_fix: late post_physical_close ignored\n");
++        return;
++    }
+     pioctl = (PIOCTLSDEVCLOSE)ph2m->pioctl;
+     pdev = (pstrmdev)ph2m->pdrv_data;
+     status = ph2m->packet_status;
+@@ -674,8 +698,6 @@
+ 
+   	PDEBUG("0x%x) Entering post_physical_close\n", pdev);
+ 
+-    txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+-
+     txc_lock_dev_usr(pXcode, pdev, &irql);
+     // Remove ctrl request from the ctrl queue
+     pcur = preq->next;
+@@ -757,6 +779,7 @@
+     {
+         PDEBUG("0x%x) Enter : post_physical_close failed\n", pdev);
+         // MIPS refused to close
++        txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+         txc_act_dev(pXcode, pdev);
+ 
+         txc_unlock_dev_dpc(pXcode, pdev, &irql);
+@@ -875,69 +898,8 @@
+     // start shutdown process
+     pdev->status |= STRMDEV_STAT_CLOSING;
+ 
+-#ifdef XC_SOC_BUILD
+-    if (pdev->soc_shared_input_buffer_size && pdev->soc_shared_input_buffer_addr)
+-    {
+-        Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_shared_input_buffer_addr, pdev->soc_shared_input_buffer_size, 0);
+-        pdev->soc_shared_input_buffer_size = 0;
+-        pdev->soc_shared_input_buffer_addr = 0;
+-    }
+-
+-    //video output buffer
+-    if (pdev->soc_output_video_buf_info.soc_output_buffer_num && pdev->soc_output_video_buf_info.soc_output_buffer_size)
+-    {
+-        int i;
+-        for (i = 0; i < pdev->soc_output_video_buf_info.soc_output_buffer_num; i++)
+-        {
+-            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_video_buf_info.soc_output_buffer_addr[i], pdev->soc_output_video_buf_info.soc_output_buffer_size, 0);
+-            pdev->soc_output_video_buf_info.soc_output_buffer_addr[i] = 0;            
+-        }
+-        pdev->soc_output_video_buf_info.soc_output_buffer_num = 0;
+-        pdev->soc_output_video_buf_info.soc_output_buffer_size = 0;
+-    }
+-
+-    //audio output buffer
+-    if (pdev->soc_output_audio_buf_info.soc_output_buffer_num && pdev->soc_output_audio_buf_info.soc_output_buffer_size)
+-    {
+-        int i;
+-        for (i = 0; i < pdev->soc_output_audio_buf_info.soc_output_buffer_num; i++)
+-        {
+-            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_audio_buf_info.soc_output_buffer_addr[i], pdev->soc_output_audio_buf_info.soc_output_buffer_size, 0);
+-            pdev->soc_output_audio_buf_info.soc_output_buffer_addr[i] = 0;
+-        }
+-        pdev->soc_output_audio_buf_info.soc_output_buffer_num = 0;
+-        pdev->soc_output_audio_buf_info.soc_output_buffer_size = 0;
+-    }
+-
+-    //frpt output buffer
+-    if (pdev->soc_output_frpt_buf_info.soc_output_buffer_num && pdev->soc_output_frpt_buf_info.soc_output_buffer_size)
+-    {
+-        int i;
+-        for (i = 0; i < pdev->soc_output_frpt_buf_info.soc_output_buffer_num; i++)
+-        {
+-            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_frpt_buf_info.soc_output_buffer_addr[i], pdev->soc_output_frpt_buf_info.soc_output_buffer_size, 0);
+-            pdev->soc_output_frpt_buf_info.soc_output_buffer_addr[i] = 0;
+-        }
+-        pdev->soc_output_frpt_buf_info.soc_output_buffer_num = 0;
+-        pdev->soc_output_frpt_buf_info.soc_output_buffer_size = 0;
+-    }
+ 
+ 
+-    //data output buffer
+-    if (pdev->soc_output_data_buf_info.soc_output_buffer_num && pdev->soc_output_data_buf_info.soc_output_buffer_size)
+-    {
+-        int i;
+-        for (i = 0; i < pdev->soc_output_data_buf_info.soc_output_buffer_num; i++)
+-        {
+-            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_data_buf_info.soc_output_buffer_addr[i], pdev->soc_output_data_buf_info.soc_output_buffer_size, 0);
+-            pdev->soc_output_data_buf_info.soc_output_buffer_addr[i] = 0;
+-        }
+-        pdev->soc_output_data_buf_info.soc_output_buffer_num = 0;
+-        pdev->soc_output_data_buf_info.soc_output_buffer_size = 0;
+-    }
+-
+-#endif
+-
+ 
+ #ifdef VIXS_USBD
+     if (!(pdev->mode & SDEV_DIRECT_OUT))
+@@ -948,11 +910,25 @@
+         {
+             if (!(pdev->status & STRMDEV_STAT_LOCAL))
+             {
+-                txc_internal_flush(pXcode, pioctl);
+-
+-                PDEBUG("0x%x) txc_close_dev - Enter sleep_current_thread_on_interrupt = 0x%x\n", pdev, pioctl->ioctl_header.driver_reserved.ioctl_linux_data.pqueuestruct);
+-                sleep_current_thread_on_interrupt(pXcode, pioctl->ioctl_header.driver_reserved.ioctl_linux_data.pqueuestruct);
+-                PDEBUG("0x%x) txc_close_dev - Exit sleep_current_thread_on_interrupt\n", pdev);                                   
++                PMIPSDATACOMBUFFER ph2m_flush = NULL;
++                pqueue->condition_variable = 0;
++                if (txc_internal_flush(pXcode, pioctl, &ph2m_flush) == FILE_PENDING)
++                {
++                    PDEBUG("0x%x) txc_close_dev - Enter sleep_current_thread_on_interrupt = 0x%x\n", pdev, pqueue);
++                    if (!sleep_current_thread_on_interrupt_timeout(pXcode, pqueue, 2000))
++                    {
++                        Wait_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++                        if (!pqueue->condition_variable && ph2m_flush)
++                        {
++                            ph2m_flush->pdrv_data = NULL;
++                            ph2m_flush->pioctl = NULL;
++                            pioctl->ioctl_header.return_value = IOCTL_RET_CMD_FAILED;
++                        }
++                        Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++                        PERROR("close_timeout_fix: txc_close_dev internal_flush timeout (pdev=0x%lx)\n", (unsigned long)pdev);
++                    }
++                    PDEBUG("0x%x) txc_close_dev - Exit sleep_current_thread_on_interrupt\n", pdev);
++                }                                   
+ 
+                 PDEBUG("0x%x) txc_close_dev - (1): Video Ready To Close=%d\n", pdev, pdev->video_out_ctrl.ready_to_close);
+ 
+@@ -1053,7 +1029,10 @@
+                     pqueue->condition_variable = 0;
+                     Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
+                     PDEBUG("0x%lx) txc_close_dev - (2-2): Video Ready To Close=%d (Wait for Event)\n", pdev, pdev->video_out_ctrl.ready_to_close);
+-                    sleep_current_thread_on_interrupt(pXcode,  pioctl->ioctl_header.driver_reserved.ioctl_linux_data.pqueuestruct);
++                    if (!sleep_current_thread_on_interrupt_timeout(pXcode, pqueue, 2000))
++                    {
++                        PERROR("close_timeout_fix: txc_close_dev video ready_to_close timeout (pdev=0x%lx, ready=%d)\n", (unsigned long)pdev, pdev->video_out_ctrl.ready_to_close);
++                    }
+                     PDEBUG("0x%lx) txc_close_dev - (2-3): Video Ready To Close=%d (Wait for Event)\n", pdev, pdev->video_out_ctrl.ready_to_close);
+                     //pqueue->condition_variable = 0;
+                 }
+@@ -1071,9 +1050,15 @@
+                     pqueue->condition_variable = 0;
+                     Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
+                     PDEBUG("0x%lx) (2-5): audio Ready To Close=%d (Wait for Event)\n", pdev, pdev->audio_out_ctrl.ready_to_close);
+-                    sleep_current_thread_on_interrupt(pXcode,  pioctl->ioctl_header.driver_reserved.ioctl_linux_data.pqueuestruct);
++                    if (!sleep_current_thread_on_interrupt_timeout(pXcode, pqueue, 2000))
++                    {
++                        PERROR("close_timeout_fix: txc_close_dev audio ready_to_close timeout (pdev=0x%lx, ready=%d)\n", (unsigned long)pdev, pdev->audio_out_ctrl.ready_to_close);
++                    }
+                     PDEBUG("0x%lx) (2-6): audio Ready To Close=%d (Wait for Event)\n", pdev, pdev->audio_out_ctrl.ready_to_close);
+                 }
++                Wait_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
++                pdev->wait_event = NULL;
++                Set_System_Event(pXcode, pXcode->BufferAvailEvent, &irql);
+             }
+         }
+         // No internal flush need
+@@ -1168,6 +1153,69 @@
+     txc_unlock_dev_usr(pXcode, pdev, &irql);
+ 
+     txc_deact_dev(pXcode, pdev);
++
++#ifdef XC_SOC_BUILD
++    if (pdev->soc_shared_input_buffer_size && pdev->soc_shared_input_buffer_addr)
++    {
++        Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_shared_input_buffer_addr, pdev->soc_shared_input_buffer_size, 0);
++        pdev->soc_shared_input_buffer_size = 0;
++        pdev->soc_shared_input_buffer_addr = 0;
++    }
++
++    //video output buffer
++    if (pdev->soc_output_video_buf_info.soc_output_buffer_num && pdev->soc_output_video_buf_info.soc_output_buffer_size)
++    {
++        int i;
++        for (i = 0; i < pdev->soc_output_video_buf_info.soc_output_buffer_num; i++)
++        {
++            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_video_buf_info.soc_output_buffer_addr[i], pdev->soc_output_video_buf_info.soc_output_buffer_size, 0);
++            pdev->soc_output_video_buf_info.soc_output_buffer_addr[i] = 0;            
++        }
++        pdev->soc_output_video_buf_info.soc_output_buffer_num = 0;
++        pdev->soc_output_video_buf_info.soc_output_buffer_size = 0;
++    }
++
++    //audio output buffer
++    if (pdev->soc_output_audio_buf_info.soc_output_buffer_num && pdev->soc_output_audio_buf_info.soc_output_buffer_size)
++    {
++        int i;
++        for (i = 0; i < pdev->soc_output_audio_buf_info.soc_output_buffer_num; i++)
++        {
++            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_audio_buf_info.soc_output_buffer_addr[i], pdev->soc_output_audio_buf_info.soc_output_buffer_size, 0);
++            pdev->soc_output_audio_buf_info.soc_output_buffer_addr[i] = 0;
++        }
++        pdev->soc_output_audio_buf_info.soc_output_buffer_num = 0;
++        pdev->soc_output_audio_buf_info.soc_output_buffer_size = 0;
++    }
++
++    //frpt output buffer
++    if (pdev->soc_output_frpt_buf_info.soc_output_buffer_num && pdev->soc_output_frpt_buf_info.soc_output_buffer_size)
++    {
++        int i;
++        for (i = 0; i < pdev->soc_output_frpt_buf_info.soc_output_buffer_num; i++)
++        {
++            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_frpt_buf_info.soc_output_buffer_addr[i], pdev->soc_output_frpt_buf_info.soc_output_buffer_size, 0);
++            pdev->soc_output_frpt_buf_info.soc_output_buffer_addr[i] = 0;
++        }
++        pdev->soc_output_frpt_buf_info.soc_output_buffer_num = 0;
++        pdev->soc_output_frpt_buf_info.soc_output_buffer_size = 0;
++    }
++
++
++    //data output buffer
++    if (pdev->soc_output_data_buf_info.soc_output_buffer_num && pdev->soc_output_data_buf_info.soc_output_buffer_size)
++    {
++        int i;
++        for (i = 0; i < pdev->soc_output_data_buf_info.soc_output_buffer_num; i++)
++        {
++            Unmap_Kernel_To_User(pXcode, (pvoid)pdev->soc_output_data_buf_info.soc_output_buffer_addr[i], pdev->soc_output_data_buf_info.soc_output_buffer_size, 0);
++            pdev->soc_output_data_buf_info.soc_output_buffer_addr[i] = 0;
++        }
++        pdev->soc_output_data_buf_info.soc_output_buffer_num = 0;
++        pdev->soc_output_data_buf_info.soc_output_buffer_size = 0;
++    }
++
++#endif
+     // see if it's a direct-out only device
+     if (pdev->status & STRMDEV_STAT_TS)
+     {
+@@ -1275,6 +1323,11 @@
+     PIOCTLSDEVDATA      pcur;
+ 
+     ph2m = (PMIPSDATACOMBUFFER)pOrigCmd;
++    if (ph2m->pdrv_data == NULL || ph2m->pioctl == NULL)
++    {
++        PERROR("close_timeout_fix: late post_physical_generic_close ignored\n");
++        return;
++    }
+ 
+     pcmd = (pcmd_close_generic_stream)ph2m->pmips_com_input;
+     pioctl = (PIOCTLSDEVCLOSEGENERIC)ph2m->pioctl;
+@@ -1282,8 +1335,6 @@
+     status = ph2m->packet_status;
+     preq = &pdev->open_call_ctrl.req_list;
+ 
+-    txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+-
+     txc_lock_dev_usr(pXcode, pdev, &irql);
+     // Remove ctrl request from the ctrl queue
+     pcur = preq->next;
+@@ -1322,6 +1373,7 @@
+     {
+         PDEBUG("post_physical_generic_close : Failed\n");
+         // MIPS refused to close
++        txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+         txc_act_dev(pXcode, pdev);
+ 
+         txc_unlock_dev_dpc(pXcode, pdev, &irql);
+@@ -1401,6 +1453,17 @@
+     // start shutdown process
+     pdev->status |= STRMDEV_STAT_CLOSING;
+ 
++
++
++
++
++
++    pdev->pioctl_close = pioctl;
++
++    txc_unlock_dev_usr(pXcode, pdev, &irql);
++
++    txc_deact_dev(pXcode, pdev);
++
+ #ifdef XC_SOC_BUILD
+     if (pdev->soc_shared_input_buffer_size && pdev->soc_shared_input_buffer_addr)
+     {
+@@ -1437,15 +1500,6 @@
+ 
+ #endif
+ 
+-
+-
+-
+-    pdev->pioctl_close = pioctl;
+-
+-    txc_unlock_dev_usr(pXcode, pdev, &irql);
+-
+-    txc_deact_dev(pXcode, pdev);
+-
+     // send command to MIPS
+     ph2m = pdev->ph2m_close;
+ 
+@@ -1525,6 +1579,11 @@
+     PIOCTLSDEVDATA      pcur;
+ 
+     ph2m = (PMIPSDATACOMBUFFER)pOrigCmd;
++    if (ph2m->pdrv_data == NULL || ph2m->pioctl == NULL)
++    {
++        PERROR("close_timeout_fix: late post_physical_close2 ignored\n");
++        return;
++    }
+     pioctl = (PIOCTLSDEVCLOSE2)ph2m->pioctl;
+     pdev = (pstrmdev)ph2m->pdrv_data;
+     status = ph2m->packet_status;
+@@ -1532,8 +1591,6 @@
+ 
+   	PDEBUG("entering post_physical_close2\n");
+ 
+-    txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+-
+     txc_lock_dev_usr(pXcode, pdev, &irql);
+     // Remove ctrl request from the ctrl queue
+     pcur = preq->next;
+@@ -1568,6 +1625,7 @@
+     {
+         PDEBUG("Enter : post_physical_close failed\n");
+         // MIPS refused to close
++        txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+         txc_act_dev(pXcode, pdev);
+ 
+         txc_unlock_dev_dpc(pXcode, pdev, &irql);
+@@ -1639,6 +1697,18 @@
+         return FILE_FAILURE;
+     }
+ 
++
++
++    // start shutdown process
++    pdev->status |= STRMDEV_STAT_CLOSING;
++
++
++    pdev->pioctl_close2 = pioctl;
++
++    txc_unlock_dev_usr(pXcode, pdev, &irql);
++
++    txc_deact_dev(pXcode, pdev);
++
+ #ifdef XC_SOC_BUILD
+     if (pdev->soc_shared_input_buffer_size && pdev->soc_shared_input_buffer_addr)
+     {
+@@ -1662,16 +1732,6 @@
+ 	
+ #endif
+ 
+-    // start shutdown process
+-    pdev->status |= STRMDEV_STAT_CLOSING;
+-
+-
+-    pdev->pioctl_close2 = pioctl;
+-
+-    txc_unlock_dev_usr(pXcode, pdev, &irql);
+-
+-    txc_deact_dev(pXcode, pdev);
+-
+     // send command to MIPS
+     ph2m = pdev->ph2m_close;
+ 
+diff -ruN a b
+--- a/kdrv/drv/txcmisc.c
++++ b/kdrv/drv/txcmisc.c
+@@ -306,8 +306,15 @@
+     if (p)
+     {
+         p->next = p->prev = p;
++        p->timeout_next = p->timeout_prev = p;
+         p->signature = STRM_DEV_SIGNATURE;
+         p->status = 0;
++        p->dev_close_busy = 0;
++        p->dev_ctrl_busy = 0;
++        p->dev_ctrl2_busy = 0;
++        p->dev_ts_ctrl_busy = 0;
++        p->pioctl_close = NULL;
++        p->pioctl_close2 = NULL;
+         p->free_dma_buf = 1;
+     }
+ 
+@@ -337,10 +344,22 @@
+ 
+     Wait_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ 
++    if (p->timeout_next && p->timeout_prev && p->timeout_next != p)
++    {
++        p->timeout_prev->timeout_next = p->timeout_next;
++        p->timeout_next->timeout_prev = p->timeout_prev;
++        p->timeout_next = p;
++        p->timeout_prev = p;
++    }
++
+     p->next = pc->free_strm_dev.next;
+     pc->free_strm_dev.next = p;
+     p->signature = 0;
+     p->status = 0;
++    p->dev_close_busy = 0;
++    p->dev_ctrl_busy = 0;
++    p->dev_ctrl2_busy = 0;
++    p->dev_ts_ctrl_busy = 0;
+ 
+     txc_release_dma_buf_to_reserved(pXcode, p);
+ 
+@@ -423,7 +442,6 @@
+ //-----------------------------------------------------------------
+ void txc_push_pending_open_dev(PXCODEDEV pXcode, pstrmdev p, puint32 openstream_counter)
+ {
+-#ifndef BCAS
+ #ifndef VIXS_USBD
+     uint32 irql;
+     pstrmdevctrl pc;
+@@ -432,18 +450,19 @@
+ 
+     if (!(p->status & STRMDEV_STAT_ACTIVE))
+     {
+-        p->timeout_next = &pc->pending_strm_dev;
+-
+         Wait_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ 
+-        p->timeout_prev = pc->pending_strm_dev.timeout_prev;
+-        pc->pending_strm_dev.timeout_prev->timeout_next = p;
+-        pc->pending_strm_dev.timeout_prev = p;
+-        *openstream_counter += 1;
++        if (!p->timeout_next || p->timeout_next == p)
++        {
++            p->timeout_next = &pc->pending_strm_dev;
++            p->timeout_prev = pc->pending_strm_dev.timeout_prev;
++            pc->pending_strm_dev.timeout_prev->timeout_next = p;
++            pc->pending_strm_dev.timeout_prev = p;
++            *openstream_counter += 1;
++        }
+ 
+         Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
+     }
+-#endif    
+ #endif
+ }
+ // txc_push_pending_open_dev()
+@@ -460,7 +479,6 @@
+ //-----------------------------------------------------------------
+ void txc_pop_pending_open_dev(PXCODEDEV pXcode, pstrmdev p, puint32 openstream_counter)
+ {
+-#ifndef BCAS
+ #ifndef VIXS_USBD
+     uint32 irql;
+     pstrmdevctrl pc;
+@@ -471,13 +489,18 @@
+ 
+     Wait_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ 
+-    *openstream_counter -= 1;
+-    pr->timeout_next = p->timeout_next;
+-    p->timeout_next->timeout_prev = pr;
++    if (p->timeout_next && p->timeout_prev && p->timeout_next != p)
++    {
++        if (*openstream_counter > 0)
++            *openstream_counter -= 1;
++        p->timeout_prev->timeout_next = p->timeout_next;
++        p->timeout_next->timeout_prev = p->timeout_prev;
++        p->timeout_next = p;
++        p->timeout_prev = p;
++    }
+ 
+     Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
+ #endif
+-#endif
+ }
+ // txc_pop_pending_open_dev()
+ 
+diff -ruN a b
+--- a/kdrv/drv/txcread.c
++++ b/kdrv/drv/txcread.c
+@@ -40,6 +40,8 @@
+     
+     ph2m = (PMIPSDATACOMBUFFER)ph2m_packet;
+     preq = (PIOCTLSDEVDATA)ph2m->pdrv_data;
++    ph2m->pdrv_data = NULL;
++    ph2m->pioctl = NULL;
+ 
+     if (preq != NULL)
+     {
+@@ -615,7 +617,14 @@
+                 }
+                 else
+                 {
+-                    rc = IOCTL_RET_CMD_FAILED;
++                    if (!(pdev->status & STRMDEV_STAT_DISABLED))
++                    {
++                        rc = IOCTL_RET_CMD_PROCESSING;
++                    }
++                    else
++                    {
++                        rc = IOCTL_RET_CMD_FAILED;
++                    }
+                 }
+             }
+         }
+@@ -1376,13 +1385,15 @@
+         pctl->dma_linaddr_array_offset[pfrm->frm_addr] = pfrm->frm_size;
+ 
+         //Calculate free dmabuffer num
++        txc_lock_dev_usr(pXcode, pctl->pdev, &irql);
+         ptmpfrm = pctl->frm_next;
+         cnt = 0;
+-        while(ptmpfrm != &pctl->frm_queue)
++        while(ptmpfrm && ptmpfrm != (pfrm_desc)&pctl->frm_queue && ptmpfrm != ptmpfrm->next_frm && cnt < 64)
+         {
+             cnt++;
+             ptmpfrm = ptmpfrm->next_frm;
+         }
++        txc_unlock_dev_usr(pXcode, pctl->pdev, &irql);
+ 
+         pioctl->free_dmabuffer_num = pctl->dma_buf.num_dma_buf - cnt;
+ #endif
+diff -ruN a b
+--- a/kdrv/drv/txctime.c
++++ b/kdrv/drv/txctime.c
+@@ -83,7 +83,7 @@
+     uint32 rc;
+     pstrmdev    pdev;
+ 
+-    p = qfirst->next;
++    p = (qfirst == qhead) ? qhead->next : qfirst;
+ 
+     while ((p != qhead) && (p != p->next))
+     {
+@@ -189,6 +189,15 @@
+             p->next->prev = p->prev;
+             p->prev->next = p->next;
+ 
++            {
++                psdev_output_ctrl pctl_out = (psdev_output_ctrl)p->pctrl;
++                if (pctl_out && pctl_out->ph2m && pctl_out->ph2m->pdrv_data == (pvoid)p)
++                {
++                    pctl_out->ph2m->pdrv_data = NULL;
++                    pctl_out->ph2m->pioctl = NULL;
++                }
++            }
++
+             *(puint32)((uint32_ptr)p->pioctl + size_offset) = 0;
+ 
+             if ( ((pstrmdev)p->pdev)->status & STRMDEV_STAT_FAIL_SD_IS_HD)
+@@ -313,15 +322,21 @@
+ 
+             pdev = p->pdev;
+ 
+-            Free_Mips_Com_Buffer(pXcode, pdev->ph2m_close);
++            if (pdev->ph2m_close)
++            {
++                pdev->ph2m_close->pdrv_data = NULL;
++                pdev->ph2m_close->pioctl = NULL;
++                Free_Mips_Com_Buffer(pXcode, pdev->ph2m_close);
++                pdev->ph2m_close = NULL;
++            }
+ 
+             pdev->status &= ~STRMDEV_STAT_CLOSING;
+             pXcode->openstream_semaphore--;
+             pdev->status |= STRMDEV_STAT_CLOSED;
+-            txc_pop_pending_open_dev(pXcode, pdev, &pdev->dev_close_busy);
+-            PDEBUG("FW HANG FW HANG -- FORCE TO CLOSE THE STREAM: 0x%lx\n", pdev);
++            PERROR("close_timeout_fix: force close timed-out stream 0x%lx (fw=%u)\n", (unsigned long)pdev, Check_Mips_Status(pXcode));
+ 			pXcode->lock_dev_dpc = 1;
+             txc_do_close_dpc(pXcode, pdev, pirql);
++            break;
+         }
+         p = q;
+     }
+@@ -342,8 +357,18 @@
+ 
+     txc_lock_dev_dpc(pXcode, pdev, &irql);
+ 
++    if (pdev->signature != STRM_DEV_SIGNATURE)
++    {
++        txc_unlock_dev_dpc(pXcode, pdev, &irql);
++        return;
++    }
++
+     if (!(pdev->status & STRMDEV_STAT_CLOSED))
+     {
++        // Only run active-stream DMA timeouts and timer_kick on active devices
++        // (never on opening/closing devices in pending_strm_dev).
++        if (pdev->status & STRMDEV_STAT_ACTIVE)
++        {
+         // check for timeout first
+ 
+         if (pdev->status & STRMDEV_STAT_VIDEO_OUT)
+@@ -586,9 +611,37 @@
+             {
+                 if (Check_Mips_Status(pXcode)==FW_ALIVE)
+                 {
+-                    txc_write_queue_check_timeout(pXcode, &pdev->video_in_ctrl.req_list,
+-                                                  pdev->video_in_ctrl.req_list.next,
+-                                                  (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++                    PIOCTLSDEVDATA phead = &pdev->video_in_ctrl.req_list;
++                    PIOCTLSDEVDATA pfirst = phead->next;
++                    if ((pfirst != phead) &&
++                        (pdev->video_in_ctrl.busy == READY_TO_REMOVE_REQ) &&
++                        (Check_Ioctl_Time_Out(pXcode, pfirst->pioctl) != OS_SUCCESS))
++                    {
++                        PERROR("==================>>>>> %lx : Timeout processing video in request (FW_ALIVE)\n", (unsigned long)pdev);
++                        pdev->video_in_ctrl.current_preq = NULL;
++                        pdev->video_in_ctrl.bytes_sent = 0;
++                        pdev->video_in_ctrl.video_data_left = 0;
++                        if (pdev->video_in_ctrl.ph2m)
++                        {
++                            pdev->video_in_ctrl.ph2m->pdrv_data = NULL;
++                            pdev->video_in_ctrl.ph2m->pioctl = NULL;
++                        }
++                        if (pdev->video_in_ctrl.dma_buf_indx_tail != pdev->video_in_ctrl.dma_buf_indx_head)
++                        {
++                            pdev->video_in_ctrl.dma_buf_indx_tail += 1;
++                            if (pdev->video_in_ctrl.dma_buf_indx_tail == pdev->video_in_ctrl.dma_buf.num_dma_buf)
++                                pdev->video_in_ctrl.dma_buf_indx_tail = 0;
++                        }
++                        txc_write_queue_check_timeout(pXcode, phead, phead,
++                                                      (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++                        pdev->video_in_ctrl.busy = 0;
++                    }
++                    else
++                    {
++                        txc_write_queue_check_timeout(pXcode, &pdev->video_in_ctrl.req_list,
++                                                      pdev->video_in_ctrl.req_list.next,
++                                                      (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++                    }
+                 }
+                 else if (pdev->video_in_ctrl.busy == 2)
+                 {
+@@ -935,6 +988,7 @@
+                                             &irql);
+             }
+         }
++        } // STRMDEV_STAT_ACTIVE
+ 
+         if (pdev->dev_open_capture_busy)
+         {
+@@ -979,11 +1033,13 @@
+         else if (pdev->dev_close_busy)
+         {
+             PDEBUG("!!!!! ===>>>> Check the close request queue = 0x%x\n", pdev->dev_close_busy);
++            txc_close_queue_check_timeout(pXcode, &pdev->open_call_ctrl.req_list, &irql);
+             if (Check_Mips_Status(pXcode)==FW_HANGUP)
+             {
+-                txc_close_queue_check_timeout(pXcode, &pdev->open_call_ctrl.req_list, &irql);
+                 Reset_All_semaphore(pXcode);
+             }
++            if (pXcode->lock_dev_dpc == 1)
++                return;
+         }
+ 
+         if (pdev->dev_ctrl_busy)
+@@ -1001,6 +1057,106 @@
+             txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ts_ctrl_busy);
+         }
+     }
++    else if (pdev->pioctl_close || pdev->pioctl_close2)
++    {
++        if (pdev->status & STRMDEV_STAT_VIDEO_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->video_out_ctrl.req_list,
++                                         &pdev->video_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->video_out_ctrl.busy &&
++                (pdev->video_out_ctrl.req_list.next == &pdev->video_out_ctrl.req_list))
++                pdev->video_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_GENERIC_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->generic_out_ctrl.req_list,
++                                         &pdev->generic_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->generic_out_ctrl.busy &&
++                (pdev->generic_out_ctrl.req_list.next == &pdev->generic_out_ctrl.req_list))
++                pdev->generic_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_DATA_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->data_out_ctrl.req_list,
++                                         &pdev->data_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->data_out_ctrl.busy &&
++                (pdev->data_out_ctrl.req_list.next == &pdev->data_out_ctrl.req_list))
++                pdev->data_out_ctrl.busy = 0;
++        }
++        if (pdev->dev_ctrl_busy) {
++            txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ctrl_busy);
++            if (pdev->ctrl_call_ctrl.req_list.next == &pdev->ctrl_call_ctrl.req_list)
++                pdev->dev_ctrl_busy = 0;
++        }
++        if (pdev->dev_ctrl2_busy) {
++            txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ctrl2_busy);
++            if (pdev->ctrl_call_ctrl.req_list.next == &pdev->ctrl_call_ctrl.req_list)
++                pdev->dev_ctrl2_busy = 0;
++        }
++        if (pdev->dev_ts_ctrl_busy) {
++            txc_ctrl_queue_check_timeout(pXcode, &pdev->ctrl_call_ctrl.req_list, &irql, &pdev->dev_ts_ctrl_busy);
++            if (pdev->ctrl_call_ctrl.req_list.next == &pdev->ctrl_call_ctrl.req_list)
++                pdev->dev_ts_ctrl_busy = 0;
++        }
++
++        if (pdev->status & STRMDEV_STAT_FRPT_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->frpt_out_ctrl.req_list,
++                                         &pdev->frpt_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->frpt_out_ctrl.busy &&
++                (pdev->frpt_out_ctrl.req_list.next == &pdev->frpt_out_ctrl.req_list))
++                pdev->frpt_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_AUDIO_OUT) {
++            txc_read_queue_check_timeout(pXcode, &pdev->audio_out_ctrl.req_list,
++                                         &pdev->audio_out_ctrl.req_list,
++                                         (uint32)(uint32_ptr)&((PIOCTLSDEVRECV)0)->size, &irql);
++            if (pdev->audio_out_ctrl.busy &&
++                (pdev->audio_out_ctrl.req_list.next == &pdev->audio_out_ctrl.req_list))
++                pdev->audio_out_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_VIDEO_IN) {
++            if (pdev->video_in_ctrl.ph2m &&
++                pdev->video_in_ctrl.req_list.next != &pdev->video_in_ctrl.req_list &&
++                pdev->video_in_ctrl.ph2m->pdrv_data == (pvoid)pdev->video_in_ctrl.req_list.next &&
++                (Check_Ioctl_Time_Out(pXcode, pdev->video_in_ctrl.req_list.next->pioctl) != OS_SUCCESS ||
++                 Check_Mips_Status(pXcode) == FW_HANGUP)) {
++                pdev->video_in_ctrl.ph2m->pdrv_data = NULL;
++                pdev->video_in_ctrl.ph2m->pioctl = NULL;
++            }
++            txc_write_queue_check_timeout(pXcode, &pdev->video_in_ctrl.req_list,
++                                          &pdev->video_in_ctrl.req_list,
++                                          (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++            if (pdev->video_in_ctrl.busy &&
++                (pdev->video_in_ctrl.req_list.next == &pdev->video_in_ctrl.req_list))
++                pdev->video_in_ctrl.busy = 0;
++        }
++        if (pdev->status & STRMDEV_STAT_AUDIO_IN) {
++            if (pdev->audio_in_ctrl.ph2m &&
++                pdev->audio_in_ctrl.req_list.next != &pdev->audio_in_ctrl.req_list &&
++                pdev->audio_in_ctrl.ph2m->pdrv_data == (pvoid)pdev->audio_in_ctrl.req_list.next &&
++                (Check_Ioctl_Time_Out(pXcode, pdev->audio_in_ctrl.req_list.next->pioctl) != OS_SUCCESS ||
++                 Check_Mips_Status(pXcode) == FW_HANGUP)) {
++                pdev->audio_in_ctrl.ph2m->pdrv_data = NULL;
++                pdev->audio_in_ctrl.ph2m->pioctl = NULL;
++            }
++            txc_write_queue_check_timeout(pXcode, &pdev->audio_in_ctrl.req_list,
++                                          &pdev->audio_in_ctrl.req_list,
++                                          (uint32)(uint32_ptr)&((PIOCTLSDEVSEND)0)->size, &irql);
++            if (pdev->audio_in_ctrl.busy &&
++                (pdev->audio_in_ctrl.req_list.next == &pdev->audio_in_ctrl.req_list))
++                pdev->audio_in_ctrl.busy = 0;
++        }
++
++        if (pdev->signature != STRM_DEV_SIGNATURE)
++        {
++            txc_unlock_dev_dpc(pXcode, pdev, &irql);
++            return;
++        }
++
++        txc_do_close_dpc(pXcode, pdev, &irql);
++        pXcode->lock_dev_dpc = 1;
++    }
+ 	if (pXcode->lock_dev_dpc != 1)
+ 		txc_unlock_dev_dpc(pXcode, pdev, &irql);
+ }
+@@ -1031,16 +1187,37 @@
+ 		return;
+ 	}
+ 
+-	pc->strm_timerbusy = 1;
+-	Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
+-
+-	while ((pdev = p->next) != &pc->act_strm_dev)
+ 	{
+-		txc_dev_timer_handler(pXcode, pdev);
+-		p = pdev;
++		pstrmdev act_devs[32];
++		pstrmdev pend_devs[32];
++		uint32 n_act = 0, n_pend = 0, idx;
++
++		pc->strm_timerbusy = 1;
++
++		pdev = pc->act_strm_dev.next;
++		while (pdev != &pc->act_strm_dev && pdev != pdev->next && n_act < 32)
++		{
++			act_devs[n_act++] = pdev;
++			pdev = pdev->next;
++		}
++
++		pdev = pending_strm->timeout_next;
++		while (pdev != pending_strm && pdev != pdev->timeout_next && n_pend < 32)
++		{
++			pend_devs[n_pend++] = pdev;
++			pdev = pdev->timeout_next;
++		}
++
++		Set_System_Event(pXcode, pc->strm_dev_sync, &irql);
++
++		for (idx = 0; idx < n_act; idx++)
++			txc_dev_timer_handler(pXcode, act_devs[idx]);
++
++		for (idx = 0; idx < n_pend; idx++)
++			txc_dev_timer_handler(pXcode, pend_devs[idx]);
++
++		pc->strm_timerbusy = 0;
+ 	}
+-    
+- 	pc->strm_timerbusy = 0;
+ #endif
+ }
+ // txc_timer_handler()
+diff -ruN a b
+--- a/kdrv/drv/txcwrite.c
++++ b/kdrv/drv/txcwrite.c
+@@ -797,6 +797,14 @@
+         (temp1 & ST_IO_DATA) || (temp1 & ST_IO_CONTENT_KEY) || (temp1 & ST_IO_IV))
+     {
+         pctl = &pdev->video_in_ctrl;
++        if (pctl->current_preq == NULL)
++        {
++            PERROR("0x%lx -- INPUT_DONE: current_preq == NULL (timed out)\n", (unsigned long)pdev);
++            if (WRITEL_CHECK(pXcode, CMD_OK, &ppack->PacketProcessed) == RET_NODEVICE)
++                return;
++            Send_Mips_Ack(pXcode, READL(&ppack->procIdx));
++            return;
++        }
+         if (temp1 & ST_IO_GENERIC)
+         {
+             PDEBUG("0x%lx -- INPUT_DONE: ST_IO_GENERIC\n", pdev);
+@@ -1005,6 +1013,8 @@
+         pctl = (psdev_input_ctrl)preq->pctrl;
+         PDEBUG("Entering txc_write_post_input_ready: pctl=0x%x\n", pctl);
+         pioctl = (PIOCTLSDEVSEND)ph2m->pioctl;
++        ph2m->pdrv_data = NULL;
++        ph2m->pioctl = NULL;
+         PDEBUG("Entering txc_write_post_input_ready: pioctl=0x%x\n", pioctl);
+ 
+         txc_log(pXcode, pctl->pdev, "writ", " pos", "t h2", "m\0\0\0",
+diff -ruN a b
+--- a/kdrv/inc/devcontext.h
++++ b/kdrv/inc/devcontext.h
+@@ -75,7 +75,8 @@
+ #include <linux/kthread.h>
+ #endif
+ 
+-#include <asm/system.h>
++#include <asm/barrier.h>
++#include <xc_compat.h>
+ #include <asm/io.h>
+ #include <asm/unistd.h>
+ #include <asm/uaccess.h>
+@@ -1076,6 +1077,7 @@
+ 
+ #ifdef LINUX
+ void sleep_current_thread_on_interrupt(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ);
++int sleep_current_thread_on_interrupt_timeout(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ, uint32 timeout_ms);
+ void wake_up_current_thread(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ);
+ #endif
+ 
+@@ -1315,6 +1317,9 @@
+ uint32 i2c_init(PXCODEDEV pXcode);
+ uint32 i2c_submit_command(PXCODEDEV pXcode, PI2CDATACOMBUFFER pI2cDataComBuffer);
+ uint32 i2c_process_queue(PXCODEDEV pXcode, uint32 BlockId, uint32 DpcType);
++void i2c_reap_stuck_currents(PXCODEDEV pXcode);
++void i2c_reaper_start(PXCODEDEV pXcode);
++void i2c_reaper_stop(void);
+ PI2CDATACOMBUFFER Get_I2c_Data_Buffer(PXCODEDEV pXcode, uint32 BlockNumber);
+ void Free_I2c_Data_Buffer(PXCODEDEV pXcode, PI2CDATACOMBUFFER pI2cDataComBuffer);
+ uint32 Clear_I2c_Interrupts(PXCODEDEV pXcode);
+diff -ruN a b
+--- a/kdrv/inc/devcontext_GPL.h
++++ b/kdrv/inc/devcontext_GPL.h
+@@ -38,7 +38,7 @@
+ #include <linux/pci.h>
+ #include <linux/sched.h>
+ #include <linux/vmalloc.h>
+-#include <asm/system.h>
++#include <asm/barrier.h>
+ #include <linux/interrupt.h>
+ #include <linux/spinlock.h>
+ #include <asm/io.h>
+@@ -218,6 +218,7 @@
+ 
+ #ifdef LINUX
+ void sleep_current_thread_on_interrupt(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ);
++int sleep_current_thread_on_interrupt_timeout(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ, uint32 timeout_ms);
+ void wake_up_current_thread(PXCODEDEV pXcode, PWAITQUEUEEVENT pWaitQ);
+ #endif
+ 
+diff -ruN a b
+--- a/kdrv/inc/i2c.h
++++ b/kdrv/inc/i2c.h
+@@ -38,6 +38,25 @@
+ 
+ #define		I2C_WDTIMOUT						500*2*20
+ 
++/* NASNE Fix C (2026-11-22): stuck-current reaping. On this build the  */
++/* completion chain is interrupt driven (IRQ -> Clear_I2c_Interrupts  */
++/* -> DPC tasklet -> i2c_process_queue); a transfer whose completion  */
++/* indication never reaches XC_PPC_INT_STATUS stalls as the queue     */
++/* "current" in IOCTL_RET_CMD_PROCESSING forever, because the tasklet */
++/* is never scheduled for it. A current stuck in PROCESSING for more  */
++/* than I2C_REAP_TIMEOUT_STAMPS Get_10ms_Time_Stamp() units (1 unit   */
++/* ~= 10 ms, so 300 units ~= 3 s) is marked IOCTL_RET_TIMEDOUT under  */
++/* the submit lock and completed through the regular DPC tasklet      */
++/* path. The check runs from i2c_submit_command() entry and from a    */
++/* process-context periodic work every I2C_REAP_PERIOD_MS. See        */
++/* drv/i2c.c.                                                         */
++#define		I2C_REAP_PERIOD_MS			500
++#define		I2C_REAP_TIMEOUT_STAMPS			300
++
++/* NASNE Fix C revised (2026-11-22): period of the instrumentation    */
++/* heartbeat printk (verification builds, DEBUG_LINUX).               */
++#define		I2C_FIXC_HB_PERIOD_MS			1000
++
+ 
+ #define SW_I2C_SDA_LINE_MASK  GPIO_OUTEN_0_31_GPIO_OUTEN1_MASK
+ #define SW_I2C_SCL_LINE_MASK  GPIO_OUTEN_0_31_GPIO_OUTEN0_MASK
+@@ -74,6 +93,9 @@
+ 	uint32						tail;
+ 	uint32						full;
+ 	uint32						current_completed;
++	uint32						current_submit_stamp;
++	uint32						recovery_pending;
++	uint32						recovery_busy_seen;
+ 	PI2CDATACOMBUFFER			pcurrent_i2c_data_com;
+ 	I2CBLOCKREGOFFSETS			i2c_reg_offsets;
+ 	I2CDATABUFFER				i2c_data_buffer[I2CQUEUEBUFFERMAX];
+@@ -88,4 +110,13 @@
+ 
+ /* Variables */
+ 
++/* NASNE Fix C revised (2026-11-22): instrumentation counters,        */
++/* defined in drv/i2c.c. i2c_fixc_irq_count is incremented from the   */
++/* top-level interrupt filter (drv/Os_Linux_Init.c).                  */
++extern uint32 i2c_fixc_reap_count;
++extern uint32 i2c_fixc_defer_count;
++extern uint32 i2c_fixc_orphan_count[];
++extern uint32 i2c_fixc_irq_count;
++extern uint32 i2c_fixc_ppc_reset_count;
++
+ #endif /* H_i2c_H */
