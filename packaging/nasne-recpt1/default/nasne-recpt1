@@ -1,0 +1,5 @@
+# nasne-recpt1-server の設定
+# 待ち受けポート (既定 8301):
+#NASNE_RECPT1_PORT=8301
+# 地デジと衛星 (BS/CS) を同時に使う (試験的) なら 1 を指定して restart:
+#NASNE_RECPT1_DUAL=1

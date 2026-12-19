@@ -1,0 +1,27 @@
+#!/usr/bin/make -f
+export CC := mipsel-linux-gnu-gcc
+export CFLAGS := -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -O2 -ffreestanding -fno-tree-loop-distribute-patterns -fno-stack-protector -e __start
+
+%:
+	dh $@
+
+override_dh_installinit:
+	:
+
+override_dh_auto_build:
+	$(CC) $(CFLAGS) -o nasne-recpt1 nasne_recpt1.c
+
+override_dh_auto_install:
+	install -D -m 0755 nasne-recpt1 debian/nasne-recpt1/usr/local/sbin/nasne-recpt1
+	install -D -m 0755 nasne-recpt1-server.init debian/nasne-recpt1/etc/init.d/nasne-recpt1-server
+	install -D -m 0755 nasne-waked debian/nasne-recpt1/usr/local/sbin/nasne-waked
+	install -D -m 0755 nasne-wake.init debian/nasne-recpt1/etc/init.d/nasne-wake
+	install -D -m 0644 default/nasne-recpt1 debian/nasne-recpt1/etc/default/nasne-recpt1
+	install -D -m 0644 default/nasne-wake debian/nasne-recpt1/etc/default/nasne-wake
+	install -d debian/nasne-recpt1/var/lib/nasne-wake
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+override_dh_usrlocal:
+	:

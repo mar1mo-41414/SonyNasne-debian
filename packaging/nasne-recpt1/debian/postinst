@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+	update-rc.d nasne-recpt1-server defaults 20 >/dev/null || true
+	update-rc.d nasne-wake defaults 27 >/dev/null || true
+fi
+#DEBHELPER#
+exit 0

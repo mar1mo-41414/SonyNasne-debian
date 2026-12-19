@@ -1,0 +1,5 @@
+# nasne-wake の設定 (予約に合わせた起床)
+# EPGStation の URL (必須。これが無ければ何もしない):
+#NASNE_WAKE_URL=http://<EPGStationのホスト>:8888
+# 無効にするなら 0 を指定:
+#NASNE_WAKE_ENABLE=0

@@ -16,12 +16,17 @@ build() {   # build <パッケージ名> : packaging/<名前> を作業コピー
   rm -rf "$WORK/$p"; cp -a "$ROOT/packaging/$p" "$WORK/$p"
   case "$p" in
     nasne-xcode4drv) cp "$KO" "$WORK/$p/xcode4drv.ko" ;;
-    nasne-system) cp "$ROOT/scripts/watchdog/nasne-powerbtn" "$WORK/$p/nasne-powerbtn.init" ;;   # packaging と同じ内容を保つ
+    nasne-system) cp "$ROOT/scripts/watchdog/nasne-powerbtn" "$WORK/$p/nasne-powerbtn.init" ;;
+    nasne-recpt1)   # ソースは packaging/nasne-recpt1/ のコピーが正。開発の作業コピー(scripts/userspace_tools/)と食い違っていたら知らせる
+      if [ -f "$ROOT/scripts/userspace_tools/nasne_recpt1.c" ] && ! cmp -s "$ROOT/scripts/userspace_tools/nasne_recpt1.c" "$ROOT/packaging/nasne-recpt1/nasne_recpt1.c"; then
+        echo "注意: scripts/userspace_tools/nasne_recpt1.c と packaging/nasne-recpt1/nasne_recpt1.c が違います(パッケージは後者でビルド)" >&2
+      fi ;;   # packaging と同じ内容を保つ
   esac
   ( cd "$WORK/$p" && dpkg-buildpackage -a mipsel -d -b -uc -us >/dev/null 2>&1 ) || { echo "$p のビルドに失敗" >&2; ( cd "$WORK/$p" && dpkg-buildpackage -a mipsel -d -b -uc -us 2>&1 | tail -15 ) >&2; exit 1; }
   mv "$WORK"/${p}_*.deb "$OUTD/"
 }
 build nasne-system
 build nasne-tools
+build nasne-recpt1
 build nasne-xcode4drv
 ls -l "$OUTD"/*.deb

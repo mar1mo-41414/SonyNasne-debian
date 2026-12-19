@@ -1,0 +1,24 @@
+Source: nasne-recpt1
+Section: video
+Priority: optional
+Maintainer: Nasnebian Project <markun@apt.markun.f5.si>
+Build-Depends: debhelper-compat (= 13), gcc-mipsel-linux-gnu
+Standards-Version: 4.6.2
+
+Package: nasne-recpt1
+Architecture: mipsel
+Depends: nasne-xcode4drv, nasne-system, perl, ${misc:Depends}
+Description: Terrestrial tuner streaming server for nasne
+ nasne-recpt1 serves the nasne's terrestrial tuner as decrypted MPEG-TS
+ over HTTP, in the style of recpt1:
+ .
+   http://<nasne>:8301/tuner/<UHF ch>[?sid=0xNNNN&sec=N]
+   http://<nasne>:8301/scan         channel/service scan
+   http://<nasne>:8301/playlist.m3u8
+   http://<nasne>:8301/status
+ .
+ The package also bundles the TV-related wake service: nasne-waked
+ polls an EPGStation (or Mirakurun) reservation list and records the
+ next wake time, so a-nasne-poweroff (from nasne-system) can arm the
+ MCU wake timer at poweroff. It stays idle until NASNE_WAKE_URL is set
+ in /etc/default/nasne-wake.

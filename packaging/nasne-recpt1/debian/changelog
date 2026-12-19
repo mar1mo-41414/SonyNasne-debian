@@ -1,0 +1,20 @@
+nasne-recpt1 (1.1) nasne-bookworm; urgency=medium
+
+  * Updated to the current nasne-recpt1 source:
+    - per-tuner owner process with a shared GENERIC (dual-tuner mode:
+      terrestrial and satellite at the same time),
+    - one-seg detection extended to PMT PIDs 0x1fc8-0x1fcf,
+    - the PSI ring is drained once when the first video/audio packet
+      arrives, which removes the continuity-counter errors of EIT/PAT
+      right after tuning (contributed by uganikov, PR #28),
+    - satellite (BS/CS) scan and fixed-satellite options.
+  * Verified on a real unit with the 6.12.112 Nasnebian kernel for
+    terrestrial reception (BS/CS is not verified by the maintainer).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sat, 19 Dec 2026 10:00:00 +0900
+
+nasne-recpt1 (1.0) nasne-bookworm; urgency=medium
+
+  * Initial release: the nasne-recpt1 tuner streaming server with its init script and defaults, with the TV-related wake-on-schedule service (nasne-wake / nasne-waked) bundled.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Thu, 12 Nov 2026 21:02:44 +0900
