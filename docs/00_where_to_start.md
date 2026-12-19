@@ -148,6 +148,7 @@ Debian 13 以降は mipsel が公式から外れたので使えません([docs/1
 | + 自動起床・自動オフ | EPGStation | [contrib/epgstation](../contrib/epgstation/README.md) |
 | + Samba | — | [contrib/samba](../contrib/samba/README.md) |
 | + Home Assistant | — | [contrib/homeassistant](../contrib/homeassistant/README.md) |
+| + 外部の方が作ったアプリ(apt の `community`) | Debian 直起動(6.12 + Debian 12) | [docs/27](27_apt_repository.md) |
 | 新しい Debian 12・USB・スワップ | 6.12 のビルドと SPI 書き込み | [docs/22](22_new_kernel_612.md) |
 
 ## 4. どこまで触るか(リスクと戻し方)

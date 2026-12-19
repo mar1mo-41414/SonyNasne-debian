@@ -1,0 +1,54 @@
+name: community への登録申請(外部アプリのパッケージ)
+description: 6.12 + Debian 12 の nasne で動くアプリを、apt の community コンポーネントに載せたい
+title: "[community] "
+labels: ["community-package"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ありがとうございます。条件は [docs/27](https://github.com/mar1mo-41414/SonyNasne-debian/blob/main/docs/27_apt_repository.md) にあります。
+        **MAC・IP アドレス・HDD のシリアル・B-CAS の番号などは書かないでください。**
+  - type: input
+    id: name
+    attributes:
+      label: パッケージ名
+      placeholder: "例: nasne-example"
+    validations: {required: true}
+  - type: input
+    id: repo
+    attributes:
+      label: ソースのリポジトリの URL
+    validations: {required: true}
+  - type: input
+    id: license
+    attributes:
+      label: ライセンス
+      placeholder: "例: MIT / GPL-2.0(依存するものがあれば、そのライセンスも)"
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes:
+      label: 何をするアプリですか(使うメモリ・CPU・ディスクの目安も)
+    validations: {required: true}
+  - type: textarea
+    id: tested
+    attributes:
+      label: 動作を確認した環境と範囲(Linux 6.12 + Debian 12 の nasne で)
+      placeholder: "例: CECH-ZNR2J、地デジの録画と番組表まで確認。BS/CS は未確認"
+    validations: {required: true}
+  - type: textarea
+    id: deps
+    attributes:
+      label: 依存する main のパッケージ(版つき)
+      placeholder: "例: nasne-recpt1 (>= 1.1)、nasne-xcode4drv (>= 1.2)"
+  - type: checkboxes
+    id: check
+    attributes:
+      label: 確認(すべてにチェック)
+      options:
+        - label: 純正ファーム・Sony の SDK のバイナリやヘッダー・放送の映像・個体情報を含んでいない(SDK 由来のものがある場合は、下に書いた)
+          required: true
+        - label: DTCP-IP で保護された録画の取り出し・復号には関わらない
+          required: true
+        - label: 外部に公開するサービスは、既定では閉じているか、認証がある
+          required: true
