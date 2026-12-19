@@ -993,7 +993,7 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     if (http) send_headers(ofd);
     t_start = now_ms();
     {   /* 診断: セッションの開始から、映像/音声の最初のパケットが出るまでの時間を記録する(Issue #12: 同時開始で BS の映像・音声が遅れる件) */
-    int av_first = 0;
+    int av_first = 0, psi_ready = 0;
     while (!stop_flag) {
         unsigned long rv, idx, sz, k;
         if (bcas_lockfd >= 0 && now_ms() - t_start >= BCAS_HOLD_MS) { lgx("bcas lock released by timeout", 0); bcas_unlock(); }
@@ -1018,10 +1018,19 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
         } else if (rv == 6) {
             if (++nto > 100) { err("出力が止まった\n"); break; }          /* 約20秒 */
         } else { err("RECV エラー rv="); errhex(rv); err("\n"); break; }
-        {   /* SI(NIT/SDT/EIT/TOT 等)およびPMTをPSIストリームから混ぜる */
-            unsigned char *p; unsigned long psz;
-            if (recv_pt(1, &p, &psz)) for (k = 0; k + 188 <= psz; k += 188)
-                if (p[k] == 0x47 && is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
+        /* 初回 A/V 到達時、または PMT 上に映像・音声はあるが未契約・放送休止・B-CAS 遅延等で
+         * BCAS_HOLD_MS (4秒) 間 vpid / apid[0] が来ない場合に、8槽リングを最大8槽まで1回掃き出す */
+        if (!psi_ready && (av_first || now_ms() - t_start >= BCAS_HOLD_MS)) {
+            unsigned char *dp; unsigned long dsz; int dn;
+            if (!av_first) lgx("psi drain fallback by timeout", 0);
+            for (dn = 0; dn < 8 && recv_pt(1, &dp, &dsz); dn++) {}
+            psi_ready = 1;
+        }
+        if (psi_ready) { /* SI(NIT/SDT/EIT/TOT 等)をPSIストリームから混ぜる(8槽リングを最大8槽まで掃く) */
+            unsigned char *p; unsigned long psz; int pt_n;
+            for (pt_n = 0; pt_n < 8 && recv_pt(1, &p, &psz); pt_n++)
+                for (k = 0; k + 188 <= psz; k += 188)
+                    if (p[k] == 0x47 && is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
         }
         if (olen) flush_out();
     }
