@@ -89,7 +89,7 @@ if want bknl; then
 fi
 if want debs; then
   step "apt 用パッケージ(.deb。ビルドのみ、公開しない)"
-  bash "$ROOT/scripts/newkernel/pkg/build_debs.sh" "$OUT/debs" "$B/xcode4drv.ko" > "$B/debs.log" 2>&1 || { tail -20 "$B/debs.log"; exit 1; }
+  bash "$ROOT/scripts/newkernel/pkg/build_debs.sh" "$OUT/debs" "$B/xcode4drv.ko" "$OUT/vmlinux.bin" > "$B/debs.log" 2>&1 || { tail -20 "$B/debs.log"; exit 1; }
   # keyring(公開鍵のみのパッケージ)は apt 公開済みのものを使う(rootfs の構築に要る)
   [ -f "$OUT/debs/nasnebian-keyring_1.0_all.deb" ] || curl -fsSL -o "$OUT/debs/nasnebian-keyring_1.0_all.deb" \
     https://apt.markun.f5.si/pool/main/n/nasnebian-keyring/nasnebian-keyring_1.0_all.deb

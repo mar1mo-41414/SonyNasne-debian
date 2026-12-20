@@ -1,0 +1,20 @@
+#!/bin/sh
+# 実行中のカーネルが nasne のもの(*-nasne)のときだけ、sys1 の /boot にカーネルを置けるか確認する。
+# イメージ作成時の chroot など、nasne のカーネルでない環境では何もしない(パッケージの記録だけ作る)。
+set -e
+case "$1" in
+install|upgrade)
+	case "$(uname -r)" in
+	*-nasne)
+		dev=$(blkid -L sys1 2>/dev/null || true)
+		if [ -z "$dev" ]; then
+			echo "nasne-kernel: sys1 パーティション(ラベル sys1)が見つかりません。このイメージはカーネルを HDD の /boot から読む構成ではありません。" >&2
+			echo "  配布物の debian.dlm でカーネルを更新してください(docs/release/USER_GUIDE.md)。" >&2
+			exit 1
+		fi
+		;;
+	esac
+	;;
+esac
+#DEBHELPER#
+exit 0

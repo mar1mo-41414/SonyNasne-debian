@@ -1,0 +1,18 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Linux kernel (Nasnebian build for the Sony nasne)
+
+Files: *
+Copyright: Linus Torvalds and many others; Nasnebian platform support by the Nasnebian Project
+License: GPL-2
+ This package contains a binary build of the Linux kernel, which is licensed
+ under the GNU General Public License, version 2 only. The full text is in
+ /usr/share/common-licenses/GPL-2.
+
+Comment: Corresponding source (GPL section 3)
+ - Linux 6.12.112, unmodified upstream source: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.112.tar.xz
+ - The Nasnebian platform support, defconfig, patches and build scripts are in
+   the project repository: https://github.com/mar1mo-41414/SonyNasne-debian
+   (newkernel/overlay, newkernel/patches, newkernel/build.sh and
+   scripts/release/build_dist.sh; use the tag that matches the release the
+   kernel was built for, see /usr/lib/nasne-kernel/BUILDINFO).
+ - See also docs/release/GPL_SOURCE_OFFER.md in that repository.

@@ -16,6 +16,7 @@
 #include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/jiffies.h>
+#include <linux/mutex.h>
 #include <asm/mach-xcode/xcode-soc.h>
 
 #define SOC_CG_RESET_REG	0x0000
@@ -41,6 +42,9 @@ struct xi2c {
 	u32 period, timeout;
 };
 
+/* 両ブロックの DRV_ID が同じなので、HW ロックの取得から解放まで直列化する。 */
+static DEFINE_MUTEX(xi2c_xfer_lock);
+
 static int xi2c_lock_hw(void)
 {
 	int tries = 0;
@@ -64,6 +68,7 @@ static void xi2c_unlock_hw(void)
 static int xi2c_msg(struct xi2c *x, struct i2c_msg *m)
 {
 	bool wr = !(m->flags & I2C_M_RD);
+	u32 owned = x->m_done | x->m_arb | x->m_busy;
 	u32 st = 0, cmd;
 	unsigned long deadline = jiffies + msecs_to_jiffies(200);
 	int i, k, err;
@@ -101,7 +106,7 @@ static int xi2c_msg(struct xi2c *x, struct i2c_msg *m)
 		}
 		usleep_range(100, 300);
 	}
-	xcode_soc_write(SOC_PPC_INT_STATUS, st);	/* 書き込み1でクリア */
+	xcode_soc_write(SOC_PPC_INT_STATUS, st & owned);	/* 自ブロックの観測済みラッチだけ W1C */
 
 	if (!wr && !err) {
 		for (i = 0; i < m->len; i += 4) {
@@ -117,18 +122,24 @@ static int xi2c_msg(struct xi2c *x, struct i2c_msg *m)
 static int xi2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 {
 	struct xi2c *x = i2c_get_adapdata(adap);
-	u32 mask;
+	u32 owned = x->m_done | x->m_arb | x->m_busy;
+	u32 saved;
 	int i, err = 0;
 
+	mutex_lock(&xi2c_xfer_lock);
 	err = xi2c_lock_hw();
 	if (err)
-		return err;
-	mask = xcode_soc_read(SOC_PPC_MIPS_INT_MASK);
-	xcode_soc_write(SOC_PPC_MIPS_INT_MASK, 0);	/* 割り込みは使わずポーリング */
+		goto out;
+
+	/* 自ブロックの完了・仲裁失敗・BUSY だけを退避し、他の割り込みはそのままにする。 */
+	saved = xcode_soc_read(SOC_PPC_MIPS_INT_MASK) & owned;
+	xcode_soc_rmw(SOC_PPC_MIPS_INT_MASK, owned, 0);
 	for (i = 0; i < num && !err; i++)
 		err = xi2c_msg(x, &msgs[i]);
-	xcode_soc_write(SOC_PPC_MIPS_INT_MASK, mask);
+	xcode_soc_rmw(SOC_PPC_MIPS_INT_MASK, owned, saved);
 	xi2c_unlock_hw();
+out:
+	mutex_unlock(&xi2c_xfer_lock);
 	return err ? err : num;
 }
 

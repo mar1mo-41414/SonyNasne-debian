@@ -1,0 +1,25 @@
+Source: nasne-kernel
+Section: kernel
+Priority: optional
+Maintainer: Nasnebian Project <markun@apt.markun.f5.si>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+
+Package: nasne-kernel
+Architecture: mipsel
+Depends: util-linux, coreutils, ${misc:Depends}
+Breaks: nasne-xcode4drv (<< 1.2)
+Description: Nasnebian Linux 6.12 kernel image for nasne (installed to the sys1 /boot)
+ The Linux 6.12.112 kernel (with the Nasnebian platform support) used by
+ Debian on the Sony nasne. The nasne boot chain (the chain loader in the
+ SPI flash) reads /boot/vmlinux.bin from the sys1 partition of the HDD, so
+ this package installs the kernel there. The new kernel is used after the
+ next reboot.
+ .
+ The previous kernel is kept as vmlinux.bin.prev; nasne-kernel-rollback
+ restores it. If the kernel cannot be read at all, the loader falls back to
+ the rescue kernel (BKNL); if it boots but misbehaves, use the rescue mode
+ (hold the IP Reset button while powering on) to restore vmlinux.bin.prev.
+ .
+ This package does nothing unless it is installed on a running Nasnebian
+ kernel (for example, it is inert while building an image in a chroot).

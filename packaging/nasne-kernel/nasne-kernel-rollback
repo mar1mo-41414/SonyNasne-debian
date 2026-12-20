@@ -1,0 +1,16 @@
+#!/bin/sh
+# 直前のカーネル(/boot/vmlinux.bin.prev)へ戻す。nasne-kernel が更新の前に残したもの。反映は再起動後。
+set -e
+[ "$(id -u)" -eq 0 ] || { echo "root で実行してください" >&2; exit 1; }
+dev=$(blkid -L sys1 2>/dev/null || true)
+[ -n "$dev" ] || { echo "sys1 パーティションが見つかりません" >&2; exit 1; }
+mnt=$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -1 || true); own=0
+if [ -z "$mnt" ]; then mnt=$(mktemp -d /run/nasne-kernel.XXXXXX); mount "$dev" "$mnt"; own=1; fi
+cleanup() { sync; [ "$own" = 1 ] && umount "$mnt" && rmdir "$mnt"; return 0; }
+trap cleanup EXIT
+b="$mnt/boot"
+[ -f "$b/vmlinux.bin.prev" ] || { echo "$b/vmlinux.bin.prev がありません(戻す先がありません)" >&2; exit 1; }
+cp "$b/vmlinux.bin.prev" "$b/vmlinux.bin.new"; sync
+cmp -s "$b/vmlinux.bin.prev" "$b/vmlinux.bin.new" || { rm -f "$b/vmlinux.bin.new"; echo "書き込みの検証に失敗しました" >&2; exit 1; }
+mv -f "$b/vmlinux.bin.new" "$b/vmlinux.bin"
+echo "戻しました。再起動すると前のカーネルで起動します。"

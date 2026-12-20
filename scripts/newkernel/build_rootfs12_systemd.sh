@@ -98,12 +98,14 @@ mkdir -p "$OUT/root/.ssh"; chmod 700 "$OUT/root/.ssh"
 echo "=== apt(Nasnebian)と nasne の部品 ==="
 mkdir -p "$OUT/usr/share/keyrings" "$OUT/etc/apt/sources.list.d" "$OUT/etc/apt/apt.conf.d" "$OUT/tmp/debs"
 cp "$DEBS"/nasnebian-keyring_*.deb "$DEBS"/nasne-system_*.deb "$DEBS"/nasne-xcode4drv_*.deb "$DEBS"/nasne-tools_*.deb "$OUT/tmp/debs/"
+# nasne-kernel(カーネルの更新用)と nasne-recpt1(地デジ・BS/CS の配信)も最初から入れる(apt upgrade の対象にするため。chroot では何もしない)
+for p in nasne-kernel nasne-recpt1; do cp "$DEBS"/${p}_*.deb "$OUT/tmp/debs/" 2>/dev/null || true; done
 echo 'deb [signed-by=/usr/share/keyrings/nasnebian-archive-keyring.gpg] https://apt.markun.f5.si nasne-bookworm main' > "$OUT/etc/apt/sources.list.d/nasnebian.list"
 echo 'APT::Architectures { "mipsel"; };' > "$OUT/etc/apt/apt.conf.d/99nasnebian-architectures"
 # 先に鍵を入れる(これが無いと Nasnebian の InRelease を検証できない)。依存(perl 等)は Debian のミラーから、nasne のものはローカルの deb から
 chroot "$OUT" sh -c 'dpkg -i /tmp/debs/nasnebian-keyring_*.deb'
 chroot "$OUT" env DEBIAN_FRONTEND=noninteractive apt-get update -o Acquire::Check-Valid-Until=false >/dev/null
-chroot "$OUT" sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/debs/nasne-xcode4drv_*.deb /tmp/debs/nasne-tools_*.deb /tmp/debs/nasne-system_*.deb'
+chroot "$OUT" sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/debs/nasne-xcode4drv_*.deb /tmp/debs/nasne-tools_*.deb /tmp/debs/nasne-system_*.deb $(ls /tmp/debs/nasne-kernel_*.deb /tmp/debs/nasne-recpt1_*.deb 2>/dev/null | tr "\n" " ")'
 rm -rf "$OUT/tmp/debs"
 
 # カーネルのモジュール(USB 等)。Debian 12 の / は usrmerge: /lib は /usr/lib へのリンクなので usr/lib/modules へ置く

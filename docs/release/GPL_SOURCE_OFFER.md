@@ -8,7 +8,7 @@
 
 | 配布物の中身 | 対応ソース・手順 |
 |---|---|
-| `vmlinux.bin` / `bknl.bin`(Linux 6.12.112) | 本家のソース(kernel.org の `linux-6.12.112.tar.xz`)+ このリポジトリの `newkernel/overlay/`、`newkernel/patches/`、`nasne_defconfig`、`newkernel/build.sh` |
+| `vmlinux.bin` / `bknl.bin`(Linux 6.12.112。apt の `nasne-kernel` パッケージ内の `vmlinux.bin` も同じ) | 本家のソース(kernel.org の `linux-6.12.112.tar.xz`)+ このリポジトリの `newkernel/overlay/`、`newkernel/patches/`、`nasne_defconfig`、`newkernel/build.sh` |
 | `xcode4drv.ko`(メディアエンジンのドライバ) | Sony Interactive Entertainment 公開の `AVDriver7GSP47.zip` + `newkernel/xc4patches/release/` のパッチ + `xc_compat` + `newkernel/xc4drv/build.sh`(版ごとに対応: Release v3.0 / v3.0.1 と apt の `nasne-xcode4drv` 1.1 は `xcode4drv-6.12-nasnebian-1.1.patch` + `xc_compat.h`、`XC_RELEASE=1.1`。apt の 1.2 は `xcode4drv-6.12-nasnebian-1.2.patch` + `xc_compat-1.2.h`、`XC_RELEASE=1`)。取得は `scripts/fetch_gpl_sources.sh`(SHA-256 検証付き) |
 | BusyBox(インストーラー) | Debian 12 の `busybox` ソースパッケージ |
 | Dropbear(救援モード) | Dropbear 2025.88 + `newkernel/rescue/dropbear-rescue-pw.patch` |

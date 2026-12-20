@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_installinit:
+	:
+
+override_dh_auto_install:
+	install -D -m 0644 vmlinux.bin debian/nasne-kernel/usr/lib/nasne-kernel/vmlinux.bin
+	sha256sum vmlinux.bin | cut -d' ' -f1 > debian/nasne-kernel/usr/lib/nasne-kernel/vmlinux.bin.sha256
+	( strings -a vmlinux.bin | grep -m1 'Linux version' ; echo "packaged: $$(date -u +%Y-%m-%dT%H:%MZ)" ) > debian/nasne-kernel/usr/lib/nasne-kernel/BUILDINFO
+	install -D -m 0755 nasne-kernel-rollback debian/nasne-kernel/usr/sbin/nasne-kernel-rollback
+
+override_dh_strip:
+	:
+
+override_dh_usrlocal:
+	:

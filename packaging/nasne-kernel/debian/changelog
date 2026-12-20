@@ -1,0 +1,12 @@
+nasne-kernel (1.0) nasne-bookworm; urgency=medium
+
+  * First packaging of the kernel image, so that installed systems can update
+    the kernel with apt instead of replacing /boot/vmlinux.bin by hand.
+  * Kernel contents: Linux 6.12.112 with the Nasnebian platform support, built
+    with the same configuration as the v3.0.1 image, plus the fix for the
+    periodic ~800 KB TS corruption (i2c-xcode no longer clears the SCC0
+    interrupt bits of the ARC firmware; Issue #34, reported with a patch by
+    a-std). The module ABI is unchanged, so nasne-xcode4drv 1.2 / 1.2.1
+    works with it.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Mon, 21 Dec 2026 03:00:00 +0900

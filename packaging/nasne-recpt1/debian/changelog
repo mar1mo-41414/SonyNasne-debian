@@ -1,3 +1,17 @@
+nasne-recpt1 (1.2) nasne-bookworm; urgency=medium
+
+  * Dual-tuner mode: take over hmasa7's PR #20 and #21.
+    - The parent opens and activates one GENERIC stream and every owner
+      process shares it (no ACTIVATE while the other system is receiving).
+    - A shared GENERIC is rebuilt only while the other system is idle.
+    This fixes an owner process stuck in D state when terrestrial channels
+    are switched quickly while a satellite channel is being received.
+    The default (single-tuner) behaviour does not change.
+  * Terrestrial-only regression: to be verified on a real unit with the
+    6.12.112 Nasnebian kernel (BS/CS is not verified by the maintainer).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Mon, 21 Dec 2026 07:00:00 +0900
+
 nasne-recpt1 (1.1) nasne-bookworm; urgency=medium
 
   * Updated to the current nasne-recpt1 source:

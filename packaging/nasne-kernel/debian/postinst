@@ -1,0 +1,34 @@
+#!/bin/sh
+# /usr/lib/nasne-kernel/vmlinux.bin を、sys1 の /boot/vmlinux.bin へ安全に置き換える。
+#   書き込み → sync → 検証 → 直前のカーネルを vmlinux.bin.prev に残す(ハードリンク) → 名前を付け替え(rename は途中で電源が切れても半端にならない)
+set -e
+SRC=/usr/lib/nasne-kernel/vmlinux.bin
+if [ "$1" = configure ]; then
+	case "$(uname -r)" in
+	*-nasne)
+		dev=$(blkid -L sys1)
+		mnt=$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -1 || true); own=0
+		if [ -z "$mnt" ]; then mnt=$(mktemp -d /run/nasne-kernel.XXXXXX); mount "$dev" "$mnt"; own=1; fi
+		fin() { sync; if [ "$own" = 1 ]; then umount "$mnt" && rmdir "$mnt"; fi; }
+		trap fin EXIT
+		b="$mnt/boot"
+		[ -f "$b/nasne-boot.conf" ] || { echo "nasne-kernel: $b/nasne-boot.conf がありません。カーネルを置きません。" >&2; exit 1; }
+		want=$(cat /usr/lib/nasne-kernel/vmlinux.bin.sha256)
+		have=$(sha256sum "$b/vmlinux.bin" 2>/dev/null | cut -d' ' -f1 || true)
+		if [ "$want" = "$have" ]; then
+			echo "nasne-kernel: /boot/vmlinux.bin は既にこの版です。"
+		else
+			rm -f "$b/vmlinux.bin.new"
+			cp "$SRC" "$b/vmlinux.bin.new"; sync
+			got=$(sha256sum "$b/vmlinux.bin.new" | cut -d' ' -f1)
+			if [ "$got" != "$want" ]; then rm -f "$b/vmlinux.bin.new"; echo "nasne-kernel: 書き込みの検証に失敗しました(sys1 の空き容量?)。" >&2; exit 1; fi
+			[ -f "$b/vmlinux.bin" ] && ln -f "$b/vmlinux.bin" "$b/vmlinux.bin.prev"
+			mv -f "$b/vmlinux.bin.new" "$b/vmlinux.bin"; sync
+			echo "nasne-kernel: 新しいカーネルを /boot/vmlinux.bin に置きました。再起動すると使われます。"
+			echo "  元に戻すには: nasne-kernel-rollback(再起動の前後どちらでも可。反映は再起動後)"
+		fi
+		;;
+	esac
+fi
+#DEBHELPER#
+exit 0
