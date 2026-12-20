@@ -1,15 +1,16 @@
-# 22. 新しいカーネル(Linux 6.12 LTS)+ Debian 12 で動かす(試験中・非推奨)
+# 22. 新しいカーネル(Linux 6.12 LTS)+ Debian 12(自分でビルドして SPI に直接書く手順と、カーネルの記録)
 
 > **層**: 【新】 Linux 6.12 + Debian 12。節 6 の SoC の癖は、【固定】に近い情報です。
+
+> **Debian 12 を使うだけなら、この文書の手順は要りません。** 公式ファームの nasne に `debian.dlm` を送る**配布版**があります([docs/28](28_debian12_distribution.md)、[USER_GUIDE](release/USER_GUIDE.md))。配布版では、カーネルは HDD の `sys1` から読むので、下の「KNL スロットの容量」の上限は、カーネル本体には効きません。この文書は、**カーネルを自分でビルドして SPI の KNL スロットへ直接書きたい開発者向けの手順**と、新カーネルの記録(動くもの・SoC の癖・既知の問題)です。
 
 nasne の自作カーネルを、Linux 2.6.29 から **6.12 LTS** に置き換え、Debian 12(bookworm、sysvinit)を動かす手順と、分かったことをまとめます。
 調査の経緯と、新カーネルが必要になる理由は [docs/19](19_new_kernel_survey.md)、旧カーネル(2.6.29)の直起動は [docs/05](05_kernel_and_direct_boot.md) です。
 
-> ⚠️ **試験中で、非推奨です。一応使えますが、SPI(ブートローダの置き場)を書き換えるので、失敗すると、CH341A などの外付けの書き込み器で書き戻すまで起動しなくなります。**
+> ⚠️ **この文書の手順は、SPI(ブートローダの置き場)を直接書き換えます。失敗すると、CH341A や Raspberry Pi Pico などの外付けの書き込み器で書き戻すまで起動しなくなります。**
 > **自分で復旧できる技術と手段(外付けの書き込み器、SPI の書き戻しの知識)がある方だけ、自己責任で試してください。試した結果(動いた・動かなかった、どこで止まったか)を、[Issue](../../../issues/new/choose) で教えてもらえると助かります**(ログの出し方は [AGENTS.md](../AGENTS.md) §10)。
 > 4段目ブートの A/B フォールバックは、カーネルが「壊れている(CRC 不一致)」ときだけ働き、**起動はするが固まる**カーネルには効きません。
-> 試す場合は、**SPI のバックアップ(全域)と、CH341A+書き戻しの手段**を、先に用意してください([docs/04](04_hdd_recovery_guide.md)、[docs/16](16_spi_backup_dlm.md))。
-> 6.12 の Debian 12 は、旧カーネル+Debian 7 wheezy(`nasne_setup.py` の既定)より、まだ実績が少ないです。**普段使いは、旧カーネル版を勧めます。**
+> 試す場合は、**SPI のバックアップ(全域)と、書き戻しの手段**を、先に用意してください([docs/04](04_hdd_recovery_guide.md)、[docs/16](16_spi_backup_dlm.md))。配布版([docs/28](28_debian12_distribution.md))なら、救援モード(背面の IP Reset ボタン)と `apt` のカーネル巻き戻しがあるので、外付けの書き込み器は要りません。
 
 ## 1. 動くもの・動かないもの(作者の実機での確認)
 
@@ -21,12 +22,12 @@ nasne の自作カーネルを、Linux 2.6.29 から **6.12 LTS** に置き換�
 | MCU(ウォッチドッグ停止・PWR LED・電源断・再起動・起床タイマ) | ✅(カーネルのドライバ。`reboot` は MCU へ再起動を頼む) |
 | **地デジの受信・B-CAS 復号**(`nasne-recpt1`。xcode4drv を 6.12 に移植) | ✅(HTTP 配信・状態ページも) |
 | 前面 LED(PWR 緑・異常で赤、REC=チューナー使用中、LAN)、電源ボタン長押しでの停止、`poweroff` と起床タイマ | ✅ |
-| BS/CS | ❓(旧カーネルと同じ `nasne-recpt1` なので、旧カーネルで受信できる環境なら動くはずだが、6.12 では未確認) |
+| BS/CS | 🟡 他の人の報告(6.12 の配布版で、BS の受信と地デジ+BS の同時録画を確認したとの報告。Issue #30)。作者の環境では未検証 |
 | EPGStation の予約に合わせた起床(`nasne-waked`)→録画→自動オフ | ✅(予約の約4分前に起床、録画の180秒後に自動オフを、実機で確認) |
 | USB ホスト(EHCI+OHCI。USB メモリの ext4/vfat、USB マウス、ホットプラグ) | ✅([§7](#7-usb-ホストehci)) |
 | スワップ(`/data/swapfile`)・SysRq | ✅(RAM が約240MBなので、スワップを有効にしている。[§5](#5-knl-スロットの容量)) |
 
-## 2. 試す手順(概要)
+## 2. 試す手順(概要。開発者向け: カーネルを自分でビルドして SPI に直接書く)
 
 前提: Linux のホストに、`gcc-mipsel-linux-gnu`(クロスコンパイラ)、`make`・`gcc`・`flex`・`bison`・`bc`(カーネルのビルド)、`debootstrap`・`qemu-user-static`(rootfs 用)、`python3`、`curl`、`patch`、`unzip`。公式ファームを使った HDD と、**SPI のバックアップ**。
 
@@ -54,7 +55,7 @@ nasne の自作カーネルを、Linux 2.6.29 から **6.12 LTS** に置き換�
    scp KNL_612.bin root@<nasne>:/tmp/ ; ssh root@<nasne> 'mtdtool flash /dev/mtd0 0x100000 /tmp/KNL_612.bin && mtdtool verify /dev/mtd0 0x100000 /tmp/KNL_612.bin'
    ```
    書き込むのは**スロット A だけ**です(スロット B の出荷時カーネルは、そのまま残る)。電源を入れ直すと、6.12 で起動します。
-   旧カーネル(2.6.29)が動いていない場合に、6.12 のまま SPI を書くための最小のツール `scripts/tools/nasne_spitool.c`(`/dev/mem` から SoC の SPI を直接叩く。書き込めるのは A スロットだけ)も付けています(ビルド: `mipsel-linux-gnu-gcc -static -O2 -o nasne_spitool nasne_spitool.c`)。
+   配布版や、旧カーネル(2.6.29)が動いていない場合に、6.12 のまま SPI を書くための最小のツール `scripts/tools/nasne_spitool.c`(`/dev/mem` から SoC の SPI を直接叩く。書き込めるのは A スロットだけ)も付けています(ビルド: `mipsel-linux-gnu-gcc -static -O2 -o nasne_spitool nasne_spitool.c`)。
 5. **チューナーと常駐サービス**(6.12 の Debian 12 に ssh で入って):
    ```bash
    NASNE_IP=<nasne の IP> scripts/newkernel/install_tv12.sh --now        # xcode4drv.ko・起動時の読み込み・nasne-recpt1 等
@@ -62,7 +63,7 @@ nasne の自作カーネルを、Linux 2.6.29 から **6.12 LTS** に置き換�
    NASNE_IP=<nasne の IP> scripts/newkernel/install_modules12.sh         # カーネルのモジュール(USB・vfat など)
    NASNE_IP=<nasne の IP> scripts/newkernel/setup_swap12.sh 512          # スワップファイル(/data/swapfile。RAM が約240MBなので推奨)
    ```
-6. **元に戻す**: スロット A に、元のカーネル(`knl_new.bin` 等。`nasne_setup.py` が作る)を、同じ `mtdtool flash` で書き戻す(6.12 のままでは、`mtdtool` が動く間なら可能)。起動しなくなったら、CH341A で SPI を書き戻す。
+6. **元に戻す**: スロット A に、元のカーネル(`knl_new.bin` 等。`nasne_setup.py` が作る)を、同じ `mtdtool flash` で書き戻す(6.12 のままでは、`mtdtool` が動く間なら可能)。起動しなくなったら、SPI ライタ(CH341A、Raspberry Pi Pico など)で SPI を書き戻す。
 
 ## 3. 作った物
 
@@ -120,11 +121,14 @@ KNL スロットは 0x100000〜0x37ffff(約2.5MB)で、4段目ブートが gzip 
 - 6.12 から 6.12 への `kexec` は、kexec-tools の mips 版が配置できず、使えない(旧カーネルから 6.12 へは、開発用の `kexec` で起動できた)。
 - RTC が無いので、起動直後の時計は、`fake-hwclock` が戻した「電源を切った時点」の時刻。ネットワークが上がった時点で NTP で合わせる(`ntpdig -S -4`。カーネルに IPv6 が無いので `-4`)。**`ntpdig -S` が同時に2つ走ると、どちらも同じずれを測って2回進める**(電源を切っていた分だけ時計が進む)ので、`flock` で1つずつ走らせる(`scripts/newkernel/debian12/if-up-nasne-time`)。時計が狂うと、`nasne-waked` の起こす時刻もずれる。
 - Debian 12 の mipsel は、セキュリティ更新の対象外です(docs/19)。
+- **Issue #34**: 地デジの連続受信中に、約 3.5 分おきに映像・音声が約 800 KB 壊れる(CC エラーは出ない)不具合があり、原因は `i2c-xcode.c` が ARC 側の B-CAS(SCC0)の送信完了フラグまで消していたことでした(報告者のパッチを取り込み済み)。**§9 の 4 時間の試験は、CC・TEI・同期だけを見る方法だったので、これを検出できていません。**修正の確認と、開始コードの間隔で破損を検出する検査は [docs/10](10_status_and_limits.md)、`scripts/verify/soak_ts_monitor.py` です。
 - ウォッチドッグを止めるのはカーネルの MCU ドライバなので、そのドライバが起動しないと、約333秒でリセットが繰り返される。
 - 電源ボタンは**背面**にあり、長押しは**約4秒(3秒以上5秒未満)**で反応する。
 - D キャッシュにエイリアスがあるため(64KB・4-way)、**共有マップ(`MAP_SHARED` の匿名メモリやファイル)のページを `O_DIRECT` の DMA 先にすると、古い内容が見える**ことがあります(MIPS 一般の制限)。通常の `malloc`・`MAP_PRIVATE` のバッファは正常です。
 
 ## 9. 連続録画の安定性(地デジ1本、4時間。2026-10-27、作者の1台)
+
+> **注(2026-12)**: この試験は、CC エラー・TEI・同期喪失・PCR を見る方法でした。のちに、**映像・音声が約 800 KB 壊れても CC エラーは出ない**不具合(Issue #34。§8)が分かり、この試験では検出できていなかったことになります。「映像・音声に欠落なし」は、PCR と CC の範囲での結果として読んでください。
 
 6.12 + Debian 12 で、**地デジ1チャンネルを、間を空けずに 1 時間 → 1 時間 → 2 時間(計 4 時間)**録画して、TS の品質と nasne の状態を確認しました(**地デジ2本の同時受信は、地デジ用チューナーが 1 つなのでできません**。同時にできるのは「地デジ 1 + BS/CS 1」まで)。
 

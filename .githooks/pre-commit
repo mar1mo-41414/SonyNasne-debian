@@ -1,0 +1,4 @@
+#!/bin/sh
+# Markdown のリンク切れ検査(scripts/verify/check_links.py)。通らないとコミットできない。
+# 有効にする: git config core.hooksPath .githooks
+exec python3 -I "$(git rev-parse --show-toplevel)/scripts/verify/check_links.py" --quiet

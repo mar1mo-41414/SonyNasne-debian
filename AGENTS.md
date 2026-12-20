@@ -1,6 +1,6 @@
 # AGENTS.md — このリポジトリで作業する AI への指示書
 
-このリポジトリは、Sony(SIE)製 **nasne CECH-ZNR2J** を解析し、**Debian を動かす**ための公開リポジトリ。
+このリポジトリは、Sony(SIE)製 **nasne**(CECH-ZNR2J を中心に、ZNR1J・CUHJ-15004 でも確認)を解析し、**Debian を動かす**ための公開リポジトリ。
 作業を始める前に、この文書を最後まで読むこと。人間向けの概要は [README.md](README.md)、読む手順書の選び方は [docs/00](docs/00_where_to_start.md)、できる/できない/未解明は [docs/10](docs/10_status_and_limits.md)。
 
 > この文書は「方針・手順・落とし穴・検証すべき内容」をまとめたもの。細かい事実(アドレス、プロトコル、実測値)は `docs/` にある。**この文書と `docs/` が食い違ったら `docs/` の新しい節を信じ、この文書を直す。**
@@ -12,17 +12,21 @@
 
 | 項目 | 内容 |
 |---|---|
-| 機種 | nasne CECH-ZNR2J(2012 年発売の初期型)。SoC は ViXS XCode4210(MIPS 74Kc、リトルエンディアン、32bit)、DDR3 512MB、SPI フラッシュ 16MB |
-| ゴール | 公式ファームを通さずに、SPI からカーネルを起動して Debian を PID1 から動かす。地デジ/BS/CS の受信・B-CAS 復号・HTTP 配信(Mirakurun/EPGStation/tvheadend)まで |
-| 現在の到達点 | **安定版**: 自前ビルドの Linux 2.6.29 + Debian 7 (wheezy)。**開発版**: Linux 6.12 LTS + Debian 12(sysvinit)。SPI の KNL スロット A から単独起動し、MCU・LED・USB・ネットワーク・チューナー・B-CAS が動く |
+| 機種 | nasne CECH-ZNR2J(2012 年発売の初期型)が主な検証機。ZNR1J・CUHJ-15004 の報告もある([docs/20](docs/20_compatibility_and_reports.md))。SoC は ViXS XCode4210(MIPS 74Kc、リトルエンディアン、32bit)、DDR3 512MB、SPI フラッシュ 16MB |
+| ゴール | 公式ファームを通さずに、Debian を PID1 から動かす。地デジ/BS/CS の受信・B-CAS 復号・HTTP 配信(Mirakurun/EPGStation/tvheadend)まで。**公式ファームの nasne に `debian.dlm` を送るだけで変換できる配布版**を、Releases と apt で配る |
+| 現在の到達点 | **Debian 12 配布版(開発版)**: Linux 6.12 LTS + Debian 12(systemd)。公式の更新経路で `debian.dlm` を送って変換し、SPI のチェーンローダーが HDD の `sys1` からカーネルを読んで起動する。MCU・LED・USB・ネットワーク・チューナー・B-CAS が動き、カーネルとソフトは `apt` で更新できる([docs/28](docs/28_debian12_distribution.md))。**従来版**: 自前ビルドの Linux 2.6.29 + Debian 7 (wheezy)(`nasne_setup.py` で導入) |
 | 公式 FW | 解析対象としては扱うが、**配布しない**(`.dlm`、SPI ダンプ、`SampleData/` は公開しない) |
 | 録画データ | 本体(`.dat`)は DTCP-IP で保護されており**対象外**(`.hai` は HDD 登録情報で、録画データそのものではない。[docs/15](docs/15_p3_structure_and_hai.md)) |
 
 起動の連鎖(重要):
 
 ```
-boot ROM → U-Boot 1.1.3 (SPI 0x10000, XOR難読化) → 4段目 BFWF (0x50000)
-        → KNL スロット A (0x100000〜0x37ffff。gzip後 2,621,376B 以内。A/B のフォールバックは CRC 失敗時だけ)
+【配布版】boot ROM → U-Boot 1.1.3 (SPI 0x10000, XOR難読化) → 4段目 BFWF (0x50000)
+        → KNL スロット A: チェーンローダー(A/B のフォールバックは CRC 失敗時だけ)
+        → HDD の sys1(ext3)の /boot/vmlinux.bin(非圧縮の 6.12。読めなければ BKNL = 救援カーネル)
+        → 内蔵 initramfs → HDD の p3 の root.img(ext4)を / にして systemd
+
+【従来版・自分で SPI に書く 6.12】… → KNL スロット A (0x100000〜0x37ffff。gzip後 2,621,376B 以内) に、カーネル本体を直接置く
         → 内蔵 initramfs → HDD の p3 (XFS) の root.img へ switch_root → sysvinit
 ```
 
@@ -32,7 +36,7 @@ boot ROM → U-Boot 1.1.3 (SPI 0x10000, XOR難読化) → 4段目 BFWF (0x50000)
 
 ## 2. 絶対に守ること(安全規則)
 
-実機の SPI フラッシュを壊すと、**外付けの書き込み器(CH341A など)で書き直さないと復旧できない**。
+実機の SPI フラッシュを壊すと、**外付けの書き込み器(CH341A や Raspberry Pi Pico など)で書き直さないと復旧できない**ことがある(配布版には、背面の IP Reset ボタンの救援モードがある)。
 
 1. **SPI への書き込みは、バックアップと復旧経路の確認が先**。KNL スロット A (`0x100000`) 以外の領域(U-Boot、4段目、FMAP、miniroot 等)は**触らない**。
 2. **`mtdtool` の「拒否されるかのテスト」を許可範囲内(KNL=0x100000)でやらない**(過去に動作中カーネルの先頭 64KB を消した。範囲外が確実な `0x10000` で試す)。
@@ -58,24 +62,34 @@ boot ROM → U-Boot 1.1.3 (SPI 0x10000, XOR難読化) → 4段目 BFWF (0x50000)
 │   ├── 10_status_and_limits.md          できる/できない/未解明
 │   ├── 20_compatibility_and_reports.md  対応状況のマトリクス(確認状況)
 │   ├── 21_troubleshooting.md            トラブルシューティング
-│   ├── 22_new_kernel_612.md             6.12 + Debian 12 の記録と手順
-│   └── 23_kernel_feature_inventory.md   6.12 の機能一覧、省いたもの、追加できそうなもの
+│   ├── 22_new_kernel_612.md             6.12 カーネルの記録と、自分でビルドして SPI に書く手順
+│   ├── 23_kernel_feature_inventory.md   6.12 の機能一覧、省いたもの、追加できそうなもの
+│   ├── 27_apt_repository.md             apt リポジトリの方針と、community の登録条件
+│   ├── 28_debian12_distribution.md      Debian 12 配布版(debian.dlm)の仕組みと運用
+│   └── release/                         配布版の手順書(USER_GUIDE)、ライセンス表記、GPL ソースの入手方法
+├── packaging/                           apt 用パッケージ(nasne-system / nasne-xcode4drv / nasne-recpt1 / nasne-tools / nasne-kernel)
 ├── newkernel/                           Linux 6.12 のビルド一式
 │   ├── build.sh                         ビルド(overlay と patches を当てる)
 │   ├── overlay/ patches/                SoC 固有のドライバ・defconfig・パッチ(GMAC, USB, MCU, LED 等)
 │   ├── xc4drv/ xc4patches/              xcode4drv(チューナー/B-CAS/メディアエンジンのドライバ)の移植
-│   └── initramfs/                       内蔵 initramfs(init.c / init.sh)
+│   ├── initramfs/                       内蔵 initramfs(init.c / init.sh)
+│   └── rescue/                          救援カーネル(BKNL)のビルド
 ├── scripts/
 │   ├── build_tools.sh                   nasne 用の小さな静的ツール(libc なし、MIPS32r2)をビルド
 │   ├── tools/                           nasne_recpt1.c(受信サーバ)、mtdtool.c、i2cx.c、ts_analyze.py、各種実験
 │   ├── watchdog/                        常駐サービス(nasne-mcu-wd、nasne-ledd、nasne-waked、nasne-recpt1-server、nasne-statusd …)
 │   ├── newkernel/                       6.12 の rootfs 構築・サービス導入・早期コンソール受信(netlog.py)
-│   ├── stage1/                          公式 HDD の `.dlm` 差し替えだけで Debian 直起動へ移行する仕組み
+│   ├── stage1/                          公式 HDD の `.dlm` 差し替えだけで Debian 直起動へ移行する仕組み(従来版)
+│   ├── release/                         配布物(debian.dlm・vmlinux.bin・bknl.bin・root12.img.gz・.deb)のビルド(build_dist.sh)
+│   ├── chainloader/ miniroot/ installer/ fromscratch/   チェーンローダー、自前 miniroot、インストーラー、KRST の組み立て
+│   ├── push/                            公式アップデート経路で .dlm を送る(nasne_push.py)
+│   ├── verify/                          検証用(Markdown のリンク切れ検査 check_links.py、TS 破損の長時間検査 soak_ts_monitor.py)
 │   ├── nasne_setup.py                   一括ビルド/セットアップ
 │   ├── nasne_mirakurun_conf.py          Mirakurun 設定の生成(`--dual` で 2 チューナー)
 │   ├── fetch_gpl_sources.sh             SIE 公開 GPL ソースの取得(`gpl_src/` へ。sha256 検証つき)
 │   └── nasne_db.py / dlm_crypto.py / build_dlm.py / build_knl.py / spi_*.py   暗号・SPI・DLM の解析/生成ツール
 ├── contrib/                             EPGStation / tvheadend / Samba / Home Assistant 連携
+├── .githooks/ .linkcheck-ignore         コミット前のリンク切れ検査(§5.4)
 └── local.env                            環境依存の設定(git 管理外。自分で作る。§4)
 ```
 
@@ -107,8 +121,8 @@ source ./local.env
 ssh -o PubkeyAcceptedAlgorithms=+ssh-rsa -o HostKeyAlgorithms=+ssh-rsa root@$NASNE_IP
 ```
 
-- Debian 7 側の sshd は古い(OpenSSH 6.0)。**`ssh-rsa` の 2 オプションが毎回必須**。ed25519 鍵は使えない(RSA のみ)。`scp` も同様。
-- 6.12 + Debian 12 側でも同じオプションで通る。ホスト鍵は再起動や入れ替えで変わるので、実機だけは `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` を付けてよい。
+- 従来版(Debian 7)の sshd は古い(OpenSSH 6.0)。**`ssh-rsa` の 2 オプションが毎回必須**。ed25519 鍵は使えない(RSA のみ)。`scp` も同様。
+- 6.12 + Debian 12 側は、通常の ssh で入れる(ed25519 の鍵も可)。従来版と同じオプションでも通る。ホスト鍵は再起動や入れ替えで変わるので、実機だけは `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` を付けてよい。
 - nasne の `/tmp` は再起動で消える。root ファイルシステムは HDD の p3(XFS)の `root.img`。
 - 実機が無応答になることがある。電源ケーブルを抜き差しするか、電源を遠隔で切り替えられる仕組み(スマートコンセントなど)で入れ直す。**off と on の間は 8 秒以上**あける。
 
@@ -145,10 +159,12 @@ ssh … 'cp -p /usr/local/sbin/nasne-recpt1 /usr/local/sbin/nasne-recpt1.bak-<�
 
 ```bash
 newkernel/build.sh            # newkernel/out/new/vmlinux(.bin) と、KNL 用の gzip 後サイズが出る
+scripts/release/build_dist.sh <出力先> --vmajor 3 --vsub N   # 配布物(debian.dlm・vmlinux.bin・bknl.bin・root12.img.gz・.deb)
 ```
 
-- **上限**: gzip 後 2,621,376 バイト以内(KNL スロットの大きさ)。機能を足すときは**サイズの増分を測る**(docs/23)。
-- 試験の順序(**安全な順**):
+- **上限**: gzip 後 2,621,376 バイト以内(KNL スロットの大きさ)は、**SPI に直接書く場合と、救援カーネル(BKNL)**に効く。配布版の本番カーネル(`vmlinux.bin`)は HDD から読むので効かない。機能を足すときは**サイズの増分を測る**(docs/23)。救援カーネルは、systemd 用の設定を足すと枠(2,621,440 バイト)から溢れるので、`-d` で削る。
+- 配布版のカーネルの試験の順序: ①実機の `sys1` の `/boot/vmlinux.bin` を置き換える(元のファイルを `vmlinux.bin.dist` などに残す)→ ②再起動 → ③**地デジの連続受信を、開始コードの間隔で検査する**(§6.1。CC だけでは壊れを見逃す)→ ④元に戻して A/B。最終は `nasne-kernel` を `apt` で入れて、更新と巻き戻しを通す。
+- SPI に直接書く場合の試験の順序(**安全な順**):
   1. 可能なら **kexec** で先に起動する(SPI に書かない。失敗しても電源を入れ直せば元に戻る。docs/22 参照)。
   2. 動いたら `mtdtool flash /dev/mtd0 0x100000 <knl.bin>` で KNL スロットへ。**書く前に現行を読み戻して保存**。書いた後、読み戻して md5 照合。
   3. 電源を入れ直して cold boot(kexec では旧カーネルが SoC を初期化済みなので、cold で動くかは別の確認)。
@@ -165,6 +181,7 @@ newkernel/build.sh            # newkernel/out/new/vmlinux(.bin) と、KNL 用の
 ### 5.4 コミット
 
 - コミットメッセージは日本語、要点を 1 行目に。
+- **リンクを貼る・直す・消す・移動したら、リンクを検査する**: `python3 scripts/verify/check_links.py`(git で追跡している `.md` の相対リンクとアンカーを調べる)。`git config core.hooksPath .githooks` で、コミット時に自動で走る。意図して許すものは `.linkcheck-ignore` に理由つきで書く。見出しの文言を変えると、アンカーが壊れる(§11.4)。
 - 公式 FW(`.dlm`)、SPI ダンプ、`SampleData/`、パスワード・トークンは**絶対にコミットしない**。コミット前に `git status` で確認する。
 - 他人のリポジトリへの push、PR のマージ、外部への投稿は、確認を取ってから。
 
@@ -189,10 +206,11 @@ newkernel/build.sh            # newkernel/out/new/vmlinux(.bin) と、KNL 用の
 | 変更したもの | 最低限やること |
 |---|---|
 | `nasne_recpt1.c` | ①ビルドが通る ②別ポートで試作を起動して、単独の選局・配信が正常(`ts_analyze.py` で PAT/PMT、CC、TEI、スクランブル確認) ③異常終了・切断(SIGPIPE)・SIGTERM の各経路 ④複数セッション(ロックの取り合い)の動作 ⑤docs(`docs/11`、`docs/22`)に反映 |
-| カーネル/ドライバ | kexec で起動 → ログ(netlog)で例外がない → 該当機能 → cold boot → 数十分〜数時間の安定。**GMAC の MMC 割り込み**(カウンタが 2^31 に達すると割り込み嵐)のように、**長時間で出る問題**があるので、長時間の確認を省かない |
+| カーネル/ドライバ | kexec(または `sys1` の `vmlinux.bin` の置き換え)で起動 → ログ(netlog)で例外がない → 該当機能 → cold boot → 数十分〜数時間の安定。**地デジの連続受信は、`scripts/verify/soak_ts_monitor.py` で開始コードの間隔も見る**(映像・音声が壊れても CC は乱れないことがある。Issue #34)。**GMAC の MMC 割り込み**(カウンタが 2^31 に達すると割り込み嵐)のように、**長時間で出る問題**があるので、長時間の確認を省かない |
 | USB / ストレージ | ホットプラグを複数回、読み書き中の抜き取り、`fsck`。過電流検出は未実装(基板の信号が不明) |
 | 起床タイマ・電源 | `0x02 0x02` は書くと**即電源断**。`nasne-waked` 経由でのみ |
 | SPI 書き込み | §2 の 1〜3。読み戻しの md5 を必ず記録 |
+| Markdown のリンク・見出しを変えた | `python3 scripts/verify/check_links.py`(§5.4)。通らないとコミットしない |
 | 文書・成果物を公開する前 | 環境固有情報(ホスト名、IP、シリアル、チップ ID、認証情報)が無いか、公式 FW・SPI ダンプが混ざっていないか |
 
 ---
@@ -203,18 +221,20 @@ newkernel/build.sh            # newkernel/out/new/vmlinux(.bin) と、KNL 用の
 
 - 接続ごとに fork。ドライバの ioctl を直接叩く: `OPEN_PSI_STREAM`(入力選択 0=地デジ、1=衛星)、B-CAS の GENERIC ストリーム(0x2e open / 0x13 ACTIVATE / 0x2f close)、`OPEN_SECUREDTS`(0x30)、ストリームを閉じる(0x11)。`ACTIVATE` の `rv=2` は「カードがビジー」(即座に返る)。
 - **`--dual-tuner`**: 地デジ(T、I2C 0x10)と衛星(S、0x11)を別のロック(`/tmp/nasne-recpt1-T.lock`、`-S.lock`)で扱う。B-CAS は 1 枚・1 エンジンなので共有ロック(`-bcas.lock`)。先着が最初の映像/音声を出す(=鍵を得る)まで最大 4 秒ロックを保持し、後着は ACTIVATE をバックオフ付きで再試行する。
-- **GENERIC を閉じると、動いている他方が止まる**(カーネルログ `Boxster, [txc_write_input_done] … INPUT_DONE: Mips Failed`)。対策として、終了するセッションは**クライアントとロックを手放したあと、ほかのセッションがなくなるまで GENERIC を閉じずに待つ**(linger。最大 4 時間)。待機の枠(スロット)は同時に 4 つまでだが、枠を取れなかったプロセスも GENERIC を持ったまま待つため、短い間隔の切断が続くと待機プロセスが増殖する既知の問題がある(Issue #12。系統ごとの担当プロセス方式へ移行中)。dual 時の開始失敗(`open_streams` の失敗)でも、即時クローズせず linger で閉じるよう修正済み(Issue #17)。待機の脱出条件は `term_flag`(SIGINT/SIGTERM)だけ。**SIGPIPE で `stop_flag` が立っても待つ**こと。
+- **担当プロセス方式(1.1 以降)**: 系統ごとに長寿命の担当プロセスを置き、新しい要求は接続の fd を `SCM_RIGHTS` で担当へ渡して、担当が `session()` を 1 件ずつ直列に処理する。**待機(linger)プロセスは廃止**した。**1.2 以降**は、親が起動時に GENERIC を 1 本だけ開いて ACTIVATE し、全担当が共有する(PR #20)。共有の GENERIC の作り直しは、もう一方の系統が受信していないときだけ行う(PR #21)。
+- **GENERIC を閉じると、動いている他方が止まる**(カーネルログ `Boxster, [txc_write_input_done] … INPUT_DONE: Mips Failed`)。旧方式(待機 linger。1.0 以前)は、終了するセッションが他のセッションがなくなるまで GENERIC を閉じずに待ったが、短い間隔の切断が続くと待機プロセスが増殖した(Issue #12)。**担当プロセス方式では、GENERIC を担当(1.2 以降は親)が持ち続ける**ので、セッションの終了で閉じない。dual 時の開始失敗(`open_streams` の失敗)でも即時クローズしない(Issue #17)。
 - `?si=1`: SI(EIT 等、暗号化されていない)だけを出す。B-CAS を使わないので、番組表の巡回に付けると、視聴中の ACTIVATE 競合を避けられる。
 - Mirakurun の運用: `/app-config`、`/app-data` を永続化、`jobMaxRunning: 1`、番組表のジョブには `?si=1`。BS の既定のチャンネル名 101〜256 は使えない(`useSubCh=1`、`?sid=` が必要。`--sat`/`--fix-sat` あり)。
-- 既知の未解決: ①他方の系統を視聴中に新しい系統を開くと、まれに復号の開始に失敗する(`ReceiveStream rv=6`、約 20 秒)。②多数のクライアントの頻繁な開閉でドライバが D 状態になる(検知のみ)。③長期稼働中の原因不明の無応答(観測中)。
+- 既知の未解決: ①他方の系統を視聴中に新しい系統を開くと、まれに復号の開始に失敗する(`ReceiveStream rv=6`、約 20 秒)。②多数のクライアントの頻繁な開閉でドライバが D 状態になる(検知のみ)。③長期稼働中の原因不明の無応答(観測中)。④衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる(1.1 まで。1.2 で解消の報告。6.12 での確認はこれから)。⑤再起動のあと、まれに疎通が戻らない(電源の入れ直しで復帰。原因未解明)。
 - BS/CS と 2 系統同時受信は、**実際に電波が来る環境でしか確認できない**。電波なしの環境では、待機・ロック・プロセスの動作までしか検証できない(§6)。
 
 ---
 
 ## 8. 積みタスクと方針
 
-- **ブートローダの差し替えは「方式 A」**: KNL スロット A にチェーンローダーを入れ、HDD からカーネルを読む。**U-Boot と 4 段目は触らない**。未着手。着手前の低リスクな確認: 4 段目から KNL への受け渡し、ローダーの文脈で SATA が動くか。4 段目の差し替え・U-Boot の差し替えは、理由がないのでやらない。
-- **バイナリ(Sony 由来の `.dlm`・ドライバ・SPI)は配布しない**。そのうえで、面倒な手順はツール・スクリプトで吸収する(手作業の手順書にしない)。
+- **ブートローダの差し替えは「方式 A」**: KNL スロット A にチェーンローダーを入れ、HDD の `sys1` の `/boot/vmlinux.bin` を読んで起動する。**U-Boot と 4 段目は触らない**。**実装済み・配布済み**(配布版。[docs/28](docs/28_debian12_distribution.md))。4 段目の差し替え・U-Boot の差し替えは、理由がないのでやらない。
+- **配布版の更新**: カーネルは `apt`(`nasne-kernel`)、ソフトは `apt`。チェーンローダーと救援カーネルは SPI を書くので、新しい `debian.dlm` で更新する。
+- **Sony 由来のバイナリ(公式の `.dlm`・ビルド済みドライバ・SPI の内容)は配布しない**。配布版の `debian.dlm` は自作(チェーンローダー・自前 miniroot・インストーラー)で、GPL の公開ソースからビルドしたカーネル・`xcode4drv.ko` と Debian を含み、対応ソースの入手方法は `docs/release/GPL_SOURCE_OFFER.md` にある。そのうえで、面倒な手順はツール・スクリプトで吸収する(手作業の手順書にしない)。
 - **Debian 13 は mipsel が無い**。Debian 12 が上限。
 - そのほかの未解明・未検証は docs/10。
 
@@ -318,12 +338,12 @@ N 回中 M 回(条件を変えると変わるか)
 
 ## 11. 自分の環境でこうしたいとき(情報の探し方)
 
-このリポジトリの情報は、**5 つの層**(【固定】ハード・プロトコル/【OFW】公式ファーム/【CFW共通】自作ファームの共通部分/【旧】Linux 2.6.29 + Debian 7/【新】Linux 6.12 + Debian 12)に分かれている(定義と全文書の対応表は [docs/24](docs/24_layers.md))。「自分の環境で、こうしたい。どうすればいい?」と聞かれたら、次の順で調べて答える。
+このリポジトリの情報は、**5 つの層**(【固定】ハード・プロトコル/【OFW】公式ファーム/【CFW共通】自作ファームの共通部分/【旧】Linux 2.6.29 + Debian 7(従来版)/【新】Linux 6.12 + Debian 12(配布版))に分かれている(定義と全文書の対応表は [docs/24](docs/24_layers.md))。「自分の環境で、こうしたい。どうすればいい?」と聞かれたら、次の順で調べて答える。
 
 ### 11.1 手順
 
-1. **環境を聞き取る**(足りなければ質問する): 本体のモデル(CECH-ZNR2J / ZNR1J / CUHJ-15004 など)、公式ファームの版、HDD・SSD(容量・メーカー)、**いまの状態**(公式のまま / すでに Debian が動いている / どのカーネルか)、やりたいこと、**書き戻しの手段**(CH341A など。SPI を書く手順では必須)。
-2. **層を決める**(下の表)。迷ったら、実績の多い【旧】(安定版)を基準にして、【新】は試験中・非推奨と伝える。
+1. **環境を聞き取る**(足りなければ質問する): 本体のモデル(CECH-ZNR2J / ZNR1J / CUHJ-15004 など)、公式ファームの版、HDD・SSD(容量・メーカー)、**いまの状態**(公式のまま / すでに Debian が動いている / どのカーネルか)、やりたいこと、**書き戻しの手段**(CH341A や Raspberry Pi Pico など。SPI を直接書く手順では必須。配布版は救援モードがある)。
+2. **層を決める**(下の表)。新しく始める人には、【新】の配布版(開発版。公式の更新経路で `debian.dlm` を送る)を案内する。すでに【旧】(従来版)で動いている人には、変える理由がなければそのままでよいと伝える。
 3. **逆引き**([docs/24 の 3](docs/24_layers.md))で文書を選び、**冒頭の層の印**と、**節の見出しの下の層の印**を見て、自分の層に当てはまる節だけ読む。振り分けの詳細は [docs/00](docs/00_where_to_start.md)。
 4. **確認状況**を [docs/20](docs/20_compatibility_and_reports.md) で探す(行の先頭に層の印がある)。載っていなければ「未確認」。別の本体が要るもの(作者側では検証不可)は [docs/10 の F](docs/10_status_and_limits.md)。
 5. 答えるときは、**どの層の情報かを明示**し、**確認済み / 他の人の報告 / 未確認**を分けて書く。**旧と新の手順を混ぜない**(下の「同じ操作でも層で違うもの」)。SPI を書き換える操作は、**バックアップ(全域)と書き戻しの手段を先に確認**してから案内する(§2 の安全規則)。
@@ -333,8 +353,9 @@ N 回中 M 回(条件を変えると変わるか)
 | 環境・目的 | 使う層(下ほど上に載る) |
 |---|---|
 | 公式ファームのまま使う・HDD を直す・SPI を保存する | 【固定】+【OFW】 |
-| Debian を動かしたい(安定版) | 【固定】+【OFW】(導入に公式の更新の仕組みを使う)+【旧】+【CFW共通】 |
-| 新しいカーネル(6.12)を試したい | 【固定】+【新】+【CFW共通】 |
+| Debian 12 を動かしたい(配布版。おすすめ) | 【固定】+【OFW】(導入に公式の更新の仕組みを使う)+【新】+【CFW共通】 |
+| Debian 7 を PC でビルドして動かしたい(従来版) | 【固定】+【OFW】(同上)+【旧】+【CFW共通】 |
+| 6.12 カーネルを自分でビルドして SPI に書きたい(開発者向け) | 【固定】+【新】+【CFW共通】 |
 | テレビを見る・録る、状態を監視する、電源・起床を制御する | 【固定】+【CFW共通】(旧・新どちらのカーネルでも同じ。ビルドの手順だけ層で違う) |
 | 解析・仕組みを知りたい、別のモデルに対応させたい | 【固定】(+必要に応じて【OFW】) |
 
@@ -342,12 +363,12 @@ N 回中 M 回(条件を変えると変わるか)
 
 | 操作 | 【旧】(2.6.29 + Debian 7) | 【新】(6.12 + Debian 12) |
 |---|---|---|
-| 導入 | 公式 HDD の `00550066.dlm` を差し替える。nasne 自身が p3 に Debian を作り、SPI の KNL を書く([docs/13](docs/13_full_setup_from_official_hdd.md)) | SPI の KNL スロットへ、`mtdtool` か CH341A で**直接**書く(`.dlm` を使わない)。HDD の p3 に Debian 12 の `root.img`([docs/22](docs/22_new_kernel_612.md)) |
+| 導入 | 公式 HDD の `00550066.dlm` を差し替える。nasne 自身が p3 に Debian を作り、SPI の KNL を書く([docs/13](docs/13_full_setup_from_official_hdd.md)) | **配布版**: `debian.dlm` を公式のアップデート経路で送る。nasne 自身が SPI のチェーンローダーと救援カーネルを書き、p3 に Debian 12 を書き込む([USER_GUIDE](docs/release/USER_GUIDE.md)、[docs/28](docs/28_debian12_distribution.md))。**開発者向け**: SPI の KNL スロットへ `mtdtool` か SPI ライタで直接書く([docs/22](docs/22_new_kernel_612.md)) |
 | カーネルのビルド | SIE の GPL ソース + Docker(GCC 4.3.2)(`scripts/kernel_build/`) | 6.12 のソース + ホストの `mipsel-linux-gnu-gcc`(`newkernel/build.sh`) |
-| 起動失敗時の戻り方 | 起動カウンタで Sony の miniroot へ自動フォールバック(`nasne_init`) | SPI の A/B フォールバックは KNL の CRC 不一致のときだけ。**起動するが固まるカーネルには効かず、CH341A での書き戻しが要る** |
-| SPI を元に戻す | `--mode restore`(公式の起動経路で動く `.dlm`。[docs/16](docs/16_spi_backup_dlm.md)) | `mtdtool flash` か CH341A([docs/22](docs/22_new_kernel_612.md)) |
-| 実機の `ssh` | OpenSSH 6.0。`-o PubkeyAcceptedAlgorithms=+ssh-rsa -o HostKeyAlgorithms=+ssh-rsa` が要る | 同じオプションで通る(Debian 12 の sshd) |
-| 普段使い | 推奨 | **試験中・非推奨**(復旧手段のある人向け) |
+| 起動失敗時の戻り方 | 起動カウンタで Sony の miniroot へ自動フォールバック(`nasne_init`) | 配布版: カーネルが読めなければ救援カーネル(BKNL)へ。IP Reset ボタンで救援モード。`apt` のカーネルは `vmlinux.bin.prev` と `nasne-kernel-rollback`。SPI に直接書いた場合: A/B は KNL の CRC 不一致のときだけで、**起動するが固まるカーネルには効かず、SPI ライタでの書き戻しが要る** |
+| SPI を元に戻す | `--mode restore`(公式の起動経路で動く `.dlm`。[docs/16](docs/16_spi_backup_dlm.md)) | 配布版を公式へ戻すには、変換の前に取った SPI のバックアップが要る([USER_GUIDE](docs/release/USER_GUIDE.md))。`mtdtool flash` か SPI ライタ([docs/22](docs/22_new_kernel_612.md)) |
+| 実機の `ssh` | OpenSSH 6.0。`-o PubkeyAcceptedAlgorithms=+ssh-rsa -o HostKeyAlgorithms=+ssh-rsa` が要る | 通常の ssh(Debian 12 の sshd) |
+| 位置づけ | 従来版(すでに動いている人向け。Debian 7 は EOL) | **配布版は開発版(プレリリース)**。`apt` で更新できる |
 
 ### 11.4 新しい情報を書くとき(層を混ぜない)
 
@@ -358,10 +379,10 @@ N 回中 M 回(条件を変えると変わるか)
 
 ## 12. 作業開始時のチェックリスト
 
-1. この文書、[docs/00](docs/00_where_to_start.md)、[docs/10](docs/10_status_and_limits.md)、[docs/20](docs/20_compatibility_and_reports.md)、[docs/22](docs/22_new_kernel_612.md) を読む。`start-note.md` があれば先に読む(読み取り専用。編集しない。`.gitignore` に入れる)。
+1. この文書、[docs/00](docs/00_where_to_start.md)、[docs/10](docs/10_status_and_limits.md)、[docs/20](docs/20_compatibility_and_reports.md)、[docs/28](docs/28_debian12_distribution.md)(配布版)、[docs/22](docs/22_new_kernel_612.md)(カーネル)を読む。`start-note.md` があれば先に読む(読み取り専用。編集しない。`.gitignore` に入れる)。
 2. `git status` と `git log --oneline -10` で現況を確認する。
-3. 実機を触る前に、`local.env` の `NASNE_IP` へ ssh が通るか、いまの構成(安定版か 6.12 か)を確認する(`uname -r`、`cat /etc/debian_version`)。
-4. 変更したら: 試験 → docs(該当する手順書、確認状況は docs/20)→ コミット。
+3. 実機を触る前に、`local.env` の `NASNE_IP` へ ssh が通るか、いまの構成(従来版か 6.12 か)を確認する(`uname -r`、`cat /etc/debian_version`)。
+4. 変更したら: 試験 → docs(該当する手順書、確認状況は docs/20)→ リンク検査(`scripts/verify/check_links.py`)→ コミット。
 5. 分からないこと、この文書と食い違う状況は、勝手に直さず、人間に確認する。
 
 

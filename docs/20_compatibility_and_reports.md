@@ -2,7 +2,7 @@
 
 > **層**: 表に**層の印**を付けています(【固定】【OFW】【CFW共通】【旧】【新】)。層の定義は [docs/24](24_layers.md)。
 
-作者が持っている nasne は **CECH-ZNR2J の1台だけ**です。「自分の環境でも動いた/動かなかった」の報告が、いちばん役に立ちます。
+作者の検証は、主に **CECH-ZNR2J** で行っています。「自分の環境でも動いた/動かなかった」の報告が、いちばん役に立ちます。
 このページは、(1) いま何が確認できているか、(2) 何を報告してもらえると助かるか、(3) 個体情報を出さずに報告する方法、をまとめたものです。
 
 凡例: ✅ 作者が実機で確認 / 🟡 他の人の報告あり(報告が増えたらここに反映) / ⚠️ 一部だけ・条件つき / ❌ 動かないことを確認 / ❓ 未検証(報告を歓迎)
@@ -13,10 +13,13 @@
 
 | 項目 | 状況 |
 |---|---|
-| CECH-ZNR2J(初期型・2012年発売) | ✅(作者の1台) |
+| CECH-ZNR2J(初期型・2012年発売) | ✅(作者の主な検証機) |
+| **CECH-ZNR2J**・公式ファーム v2.60・HGST 1TB(Debian 12 配布版 v3.0.1) | 🟡 **公式 v2.60 の機体を、`debian.dlm` で Debian 12(6.12)へ変換できた**(Issue #30、Raspberry Pi 5 の `nasne_push.py` から送信)。**BS の受信、地デジ+BS の同時録画、`nasne-recpt1` 1.1 の担当プロセス方式でのザッピング、`nasne-xcode4drv` 1.2** を実電波で確認したとの報告(BS・同時録画の結果は [docs/11](11_tv_streaming.md))。変換の前に、従来版(Debian 7)の機体を公式 v2.60 へ戻す必要があり、**NV の食い違いで PWR 赤・REC/LAN 点灯のまま止まったため、`nvreset.dlm` で復旧した**(手順書に反映) |
 | **CECH-ZNR1J**(250GB の SSD に交換)・公式ファーム v2.60 | 🟡 **Debian 直起動(`nasne_setup.py` の embed)で、地デジの受信・配信が動いた**(Issue #6、VirtualBox 上の Ubuntu でビルド、SSD は USB-SATA で書き込み)。Mirakurun + EPGStation(Windows 上)で iPhone の EPGPlayer から、ライブ視聴・録画予約・録画済みの再生(いずれも無変換)、VLC(PC・Android・iPhone)での直接ストリーミング、VPN 経由の視聴を確認。**BS は受信できた**(`nasne-recpt1 --scan-all` でトランスポンダ BS13_0・BS13_1 などのサービスが見え、iPhone の VLC から `http://<nasne>:8301/tuner/BS13_0` で再生できた。最新版に更新したあとの報告)。**BSよしもとを iPhone の EPGPlayer で視聴、CS(ショップチャンネル、無料)も EPGPlayer で映像・音声の再生を確認**(Issue #6)。Mirakurun を Docker で動かすとき `/app-data` を永続化しないと、再起動のたびに全サービスの検出をやり直してチューナーが長く `busy` になる([docs/11](11_tv_streaming.md))。SPI の世代は未確認 |
 | その他のモデル | ❓ 基板・チューナー構成・SPIの配置が同じか不明 |
 | **CUHJ-15004**(1TBモデル)・公式ファーム v2.57 | 🟡 **SPIバックアップ専用 `.dlm`(`--mode backup`)を、その HDD 自身の `00550066.dlm`(v2.57)から作って sys1 に置いたら、公式ファームが正常に起動し、既存の録画も再生できた**(Issue #2、報告者1名。WSL2 でビルド、HDD は USB-SATA)。**SPI バックアップを回収し、`spi_ab_info.py` で解析した結果、KNL/BKNL はビルド 72(本体 md5 `dc6d8085…`)、RFS はビルド 50、BRFS はビルド 8 で、作者の機体と同じ世代**。公式 v2.57 から取った KNL セグメントは、公式 v2.60 パッケージ内のものとセグメント全体でバイナリ一致(報告者による確認)。基板が同じかは未確認。**Debian の直起動に成功**(`--mode embed --p3-mode image`。初回起動で SPI の KNL を書き換えて検証 OK、ウォッチドッグ停止も動作。Debian 7 + 自作カーネル 2.6.29、HDD 内の XFS に置いた 8GB の ext3 イメージ)。**`nasne-boot-switch official-once` で純正に一時復帰 → 純正の設定画面・既存録画の再生・地デジ(複数局)・BS・CS の受信を確認 → 電源の入れ直しで Debian に復帰**まで一巡(Issue #2、WSL2 でビルド)。純正で BS・CS が受信できたので、この個体の基板は BS/CS に対応。**Debian 上でも `nasne-recpt1` で地デジ6局・BS・CS の TS 配信を確認し、Mirakurun(3.9.0-rc.4)に 97 サービスを登録、EPG 19,240 番組を取得**(Issue #2、2026-10-18)。**KonomiTV 0.14.1(FFmpeg/AMD VAAPI の H.264 エンコード)で、地デジ6局・BS・CS の映像と音声の実視聴に成功**(第2音声は、KonomiTV 側で `-map 0:a:1` を外す必要があった=nasne 側の問題ではない)。長時間の安定性は検証中。**既存の Mirakurun 4.1.3(PT2 の地デジ2系統+BS/CS 2系統)に nasne を追加のチューナーとして登録し、地デジ3系統・BS 3系統の並行受信に成功**(Issue #13)。**地デジ+BS/CS の同時受信(`--dual-tuner`)も実機で確認**(約60秒×約115MB、EPGStation での同時予約録画 drop 0。[docs/11](11_tv_streaming.md))。チューナー使用中の `503 tuner busy` は、Mirakurun のスキャン/EPG 取得との競合 |
+| **CUHJ-15004**(1TBモデル)・公式ファーム v2.60・Debian 12 配布版(v3.0.1) | 🟡 **Linux 6.12 で、地デジを連続受信して、約 3.5 分おきに映像・音声が約 800 KB 壊れる現象を見つけ、原因の `i2c-xcode.c` のパッチを報告**(Issue #34)。作者の機体でも再現して、パッチで直ることを確認し、修正版を配布する |
+| **CECH-ZNR1J**・純正 HDD(500GB)と市販 SSD(360GB)・従来版(Debian 7) | 🟡 **ビルド(`nasne_setup.py build --download-official`)から Debian 直起動、地デジの受信・配信、`/scan` で地デジ 8 チャンネル・18 サービスの検出まで動いた**(Issue #32、Ubuntu 26.04)。純正 HDD(SMART が FAILED の古い HDD)でもインストールは完走。SSD は USB-SATA で区画を作り直して使用 |
 | **CUHJ-15004**(1TBモデル)・公式ファーム v2.60・Seagate ST1000LM035 | 🟡 **手順書どおりに、SPIバックアップ(`--mode backup`)・SPI復元(`--mode restore`)・Debian 直起動(`nasne_setup.py` の embed)・地デジの受信と配信・Mirakurun / EPGStation まで動いた**(Issue #7、Ubuntu 26.04 でビルド) |
 | 公式ファーム v2.60 | ✅ |
 | 公式ファーム v1.00 | ✅(v1.00 でのHDD作成と、起動) |
@@ -44,8 +47,9 @@
 |---|---|---|
 | 【OFW】 HDDの復旧(v1.00 なし) | ✅ | [docs/04](04_hdd_recovery_guide.md) |
 | 【OFW】 SPIのバックアップ(`.dlm`) | ✅ `--dest sys1` `both` `p3`(`p3` 単独も実機で確認。約82秒、MD5・SHA1が一致、別のバックアップと比べて違いは書き換えたカーネルスロットだけ) | [docs/16](16_spi_backup_dlm.md) |
-| 【新】 新しいカーネル(6.12)+ Debian 12(SPI からの単独起動) | ✅(作者の1台。地デジ・LED・電源・USB・スワップ。BS/CS は 6.12 では未確認) | [docs/22](22_new_kernel_612.md) |
-| 【新】 6.12 での地デジ連続録画(1 本、4 時間、負荷つき) | ✅(作者の1台。映像・音声・PCR に欠落なし、TEI・スクランブル 0。EIT の起動時の欠落とデータ放送の CC 1 件あり。巡回が加わる条件・数日規模は未確認) | [docs/22 §9](22_new_kernel_612.md#9-連続録画の安定性地デジ1本4時間2026-10-27作者の1台) |
+| 【新】 Debian 12 配布版(公式 → `debian.dlm` で変換) | ✅(作者の機体で、変換を通して確認)/ 🟡 別の人の報告あり(Issue #30、#34) | [docs/28](28_debian12_distribution.md)、[USER_GUIDE](release/USER_GUIDE.md) |
+| 【新】 新しいカーネル(6.12)の機能(SPI からの単独起動、地デジ・LED・電源・USB・スワップ) | ✅(作者の機体。BS/CS は作者の環境では未検証) | [docs/22](22_new_kernel_612.md) |
+| 【新】 6.12 での地デジ連続録画(1 本、4 時間、負荷つき) | ✅(作者の機体。**この試験は、Issue #34 の破損(開始コードの欠落。CC は乱れない)を検出できない方法だった**。修正後の検査は [docs/10](10_status_and_limits.md)。映像・音声・PCR に欠落なし、TEI・スクランブル 0。EIT の起動時の欠落とデータ放送の CC 1 件あり。巡回が加わる条件・数日規模は未確認) | [docs/22 §9](22_new_kernel_612.md#9-連続録画の安定性地デジ1本4時間2026-10-27作者の1台) |
 | 【OFW】 SPIの復元(`--mode restore`) | ✅ | [docs/16](16_spi_backup_dlm.md) |
 | 【旧】 Debian直起動(`embed`・`image`) | ✅ / 🟡 別の人の報告あり(公式で稼働していたHDDの `00550066.dlm` を上書きして成功) | [docs/13](13_full_setup_from_official_hdd.md) |
 | 【旧】 Debian直起動(`embed`・`format`、`p3` モード) | ✅ | 同上 |
@@ -58,7 +62,7 @@
 | 【CFW共通】 前面LED(REC・LAN・PWR) | ✅ REC=チューナー使用中、LAN=ネットワーク確立で点灯のまま、PWR=緑(異常を報告している間だけ赤。保留セクタなどは「急増」だけ異常扱い) | [docs/06](06_mcu_watchdog.md) |
 | 【CFW共通】 EPGStation の予約に合わせた起床・自動電源オフ | ✅ 予約の5分前に自動で起床 → 予約どおり録画 → 使われなくなったら自動で電源オフ(任意) | [docs/06](06_mcu_watchdog.md)、[contrib/epgstation](../contrib/epgstation/README.md) |
 | 【CFW共通】 BS/CS | 🟡 **BS は受信できたとの報告あり**(`nasne_recpt1.c` に、復調ICのレジスタ `0x8F`/`0x90` へ TSID を書くスロット選択と、BS全スロットの TSID 表を足して、BS全局を分離・受信。Mirakurun / EPGStation で EPG・同時利用まで確認、とのこと)。**`nasne-recpt1` に取り込み済み**(`BS1`〜`BS23`・`CS2`〜`CS24` を指定できる。[docs/11](11_tv_streaming.md))。作者側では検証できません。**CS110 も受信できたとの報告**。**投稿者の環境で、`/scan?all`(PR #5。BS/CS の自律スキャン)により地デジ33・BS45・CS54の計132サービスを収集し、Mirakurun + EPGStation で視聴と番組表の取得を確認**したとの報告。Mirakurun では、チャンネル名はサービスごとに一意(`27_56360`・`BS15_0_101`・`CS16_333`)にし、サービス指定は `commandVars` に分ける(`?` を含めると API が 404。[docs/11](11_tv_streaming.md)。`nasne_mirakurun_conf.py --sat --scan` で自動生成、Mirakurun 自身のスキャン結果は `--fix-sat` で直せる)。スキャン一覧に BS7・BS17 が無いのは意図的(nasne は 2K の ISDB-S 右旋専用チューナーで、電波の無い枠のタイムアウト待ちを避けるため、放送のある BS1/3/5/9/11/13/15/19/21/23 の 10 トランスポンダに絞っている、PR #5 の投稿者による説明)。アンテナへの給電は未検証(報告者は壁面端子に信号が来ている環境)。手順は [docs/08](08_tuner_i2c.md)。作者の環境は、建物にケーブル局の BS/CS 配信が無いことを確認(信号が来ていない) | [docs/08](08_tuner_i2c.md) |
-| 【CFW共通】 地デジ+BS/CS の同時視聴・同時録画(`--dual-tuner`) | 🟡 報告者の実電波環境で成立を確認(同時視聴、EPGStation での同時予約録画で drop 0)。既知の問題: ザッピングの連続切断で待機プロセスが増殖する問題(系統ごとの担当プロセス方式へ移行中)、後着セッションの映像・音声の開始が遅れる問題。同じ系統の2番組は同時にできない | [docs/11](11_tv_streaming.md) |
+| 【CFW共通】 地デジ+BS/CS の同時視聴・同時録画(`--dual-tuner`) | 🟡 報告者の実電波環境で成立を確認(旧カーネルと 6.12。同時視聴、EPGStation での同時予約録画で drop 0)。担当プロセス方式で動き、衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる問題は、報告者の試験(旧カーネル)で解消を確認して取り込んだ(`nasne-recpt1` 1.2。6.12 での確認はこれから)。既知の問題: 後着セッションの映像・音声の開始が遅れる問題。同じ系統の2番組は同時にできない | [docs/11](11_tv_streaming.md) |
 | 【CFW共通】(旧で確認) 数日の連続運用 | ✅ 約4日(EPGStation の予約録画12本、計約45GB)。録画は全部、予約どおりの長さ(30分・35分・約2時間)で、デマックスの最後まで読めた。HDD の温度は28〜47℃。Home Assistant と Prometheus での監視も実機で確認 | [docs/11](11_tv_streaming.md)、[docs/18](18_status_page.md) |
 
 ## 4. ビルドするPC

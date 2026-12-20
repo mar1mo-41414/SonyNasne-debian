@@ -81,7 +81,7 @@ p3 を消す前に、必要な録画を PC などへコピーしてください�
 
 ## 変換したあとにやること
 
-`v3.0.1` の初期イメージには、地デジ・BS/CS の配信ソフト(`nasne-recpt1`)が入っていません。また、同梱の `nasne-xcode4drv` は古い版です。ssh でログインしたら、まず次を実行してください(apt リポジトリは設定済みです)。
+`v3.0.1` までの初期イメージには、地デジ・BS/CS の配信ソフト(`nasne-recpt1`)が入っていません(`v3.0.2` 以降は最初から入っています)。また、同梱の `nasne-xcode4drv` と、カーネルのパッケージ(`nasne-kernel`)は、古い版のことがあります。ssh でログインしたら、まず次を実行してください(apt リポジトリは設定済みです)。
 
 ```bash
 apt-get update && apt-get upgrade
@@ -94,6 +94,20 @@ apt-get install nasne-recpt1
 - `/etc/default/nasne-xcode4drv`(`nasne-xcode4drv` 1.2.1 以降)の `NASNE_XCODE4DRV_OPTS="fw_secondary=24"` を有効にする
 
 ドライバの引数は、この設定ファイルに書きます。`/etc/init.d/` のスクリプトを直接書き換えないでください(パッケージの更新で上書きされます)。ドライバは取り外せないため、設定を変えたら再起動が必要です。
+
+## カーネルの更新(apt)
+
+Debian 12 に変換済みの nasne では、カーネルも `apt` で更新できます(`nasne-kernel` パッケージ)。
+
+```bash
+apt-get update && apt-get upgrade
+reboot
+```
+
+- カーネルは HDD の `sys1` パーティションの `/boot/vmlinux.bin` に置かれていて、パッケージが書き換えます(書き込み → 検証 → 名前の付け替えの順で、途中で電源が切れても半端なファイルは残りません)。
+- 更新の前のカーネルは `vmlinux.bin.prev` に残ります。**新しいカーネルで困ったら** `nasne-kernel-rollback` を実行して再起動すると、前のカーネルに戻ります。
+- カーネルがそもそも読めないときは、自動で救援用のカーネルに切り替わります。読めるのに起動しない(PWR が緑点滅のまま進まないなど)ときは、本体**背面**の IP Reset ボタンを押したまま電源を入れる救援モードで ssh し、`sys1` の `/boot/vmlinux.bin.prev` を `/boot/vmlinux.bin` へコピーしてください。
+- 変換した時期が古く、`nasne-kernel` が入っていない場合は、`apt-get install nasne-kernel` を実行してください(`sys1` から `/boot` を読む構成のイメージが対象です)。
 
 ## 途中で止まったとき
 

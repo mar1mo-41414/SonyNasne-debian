@@ -8,8 +8,8 @@
 | 【固定】 | ハード・プロトコル・ブートチェーン | 本体の基板・SoC・SPI・MCU・チューナー・ドライバの仕様。**カーネルが何でも、公式でも自作でも変わらない** |
 | 【OFW】 | 公式ファーム | Sony の公式ファーム(カーネル + miniroot + アプリ)の挙動と仕組み。HDD 復旧・SPI バックアップなど、公式の起動経路を使うもの |
 | 【CFW共通】 | 自作ファームの共通部分 | 自作ファーム(旧・新どちらのカーネルでも)のユーザーランド・サービス・ツール |
-| 【旧】 | 旧カーネル | 自前ビルドの **Linux 2.6.29 + Debian 7 (wheezy)**(安定版) |
-| 【新】 | 新カーネル | **Linux 6.12 LTS + Debian 12**(試験中・非推奨) |
+| 【旧】 | 旧カーネル(従来版) | 自前ビルドの **Linux 2.6.29 + Debian 7 (wheezy)** |
+| 【新】 | 新カーネル(配布版) | **Linux 6.12 LTS + Debian 12**(`debian.dlm`。開発版) |
 
 ## A. 【固定】 ハード・プロトコル・ブートチェーン
 
@@ -95,7 +95,7 @@ HDD 復旧、SPI バックアップ・復元、NV など、公式の起動経路
 | 項目 | 理由 |
 |---|---|
 | 一部の録画ソフトとの連携 | Mirakurun・EPGStation・tvheadend は動作確認済み(スキャン・番組表・録画。[contrib/epgstation](../contrib/epgstation/README.md)、[contrib/tvheadend](../contrib/tvheadend/README.md))。Jellyfin はチャンネルの取り込みまで(ライブ視聴は未確認)、Kodi は未確認 |
-| 同時に複数の番組・チャンネル | 既定は1系統・1サービスずつで、同じ系統の2番組は同時にできない。**地デジ1+BS/CS1 の同時受信は `--dual-tuner` で可能**(報告者の実電波環境で成立を確認済み。既知の問題: ザッピングの連続切断で待機プロセスが増殖する問題(系統ごとの担当プロセス方式へ移行中)、後着セッションの映像・音声の開始が遅れる問題。[docs/11](11_tv_streaming.md)、Issue #12) |
+| 同時に複数の番組・チャンネル | 既定は1系統・1サービスずつで、同じ系統の2番組は同時にできない。**地デジ1+BS/CS1 の同時受信は `--dual-tuner` で可能**(報告者の実電波環境で、旧カーネル・6.12 の両方で成立を確認済み)。系統ごとの**担当プロセス方式**で動く。衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる問題は、報告者の試験(旧カーネル)で解消を確認して取り込んだ(`nasne-recpt1` 1.2。6.12 での確認はこれから)。既知の問題: 後着セッションの映像・音声の開始が遅れる問題。[docs/11](11_tv_streaming.md)、Issue #12 |
 | BS/CSの受信 | 作者の環境にはBS/CSの信号が来ておらず(建物に配信が無いことを確認)、**作者の実機では未検証**。ほかの人の実機で、スロット(TSID)選択を足して BS全局・CS110 が受信できたとの報告をもとに `nasne-recpt1` に取り込んだ([docs/08](08_tuner_i2c.md)、[docs/11](11_tv_streaming.md)) |
 
 ### 未解明・未検証
@@ -124,17 +124,31 @@ HDD 復旧、SPI バックアップ・復元、NV など、公式の起動経路
 | パッケージ追加(apt) | wheezy は EOL。`archive.debian.org` に向け(`[trusted=yes]` と `Check-Valid-Until false`)で使える(`prepare_tree.sh` が設定) |
 | Sony miniroot を使わない完全Debian化 | SPIのRFS(Sony miniroot)はまだ読み込まれる(`switch_root` で捨てられるだけ)。自前RFSは未作成 |
 
-## E. 【新】 新カーネル(Linux 6.12 + Debian 12。試験中・非推奨)
+## E. 【新】 新カーネル(Linux 6.12 + Debian 12。配布版・開発版)
 
-新カーネルに固有の内容は **[docs/22](22_new_kernel_612.md)**(動くもの・動かないもの、手順、SoC の癖、既知の問題、連続録画の確認)と **[docs/23](23_kernel_feature_inventory.md)**(カーネルの機能一覧)にまとめています。ここには、概要だけを置きます。
+配布版の仕組みと運用は **[docs/28](28_debian12_distribution.md)**、手順は **[docs/release/USER_GUIDE.md](release/USER_GUIDE.md)** です。カーネル自体に固有の内容は **[docs/22](22_new_kernel_612.md)**(動くもの・動かないもの、自分でビルドして SPI に直接書く手順、SoC の癖、既知の問題)と **[docs/23](23_kernel_feature_inventory.md)**(カーネルの機能一覧)にまとめています。ここには、概要だけを置きます。
+
+### できること(実機で確認済み)
 
 | 項目 | 内容 | 詳細 |
 |---|---|---|
-| **新しいカーネル(Linux 6.12 LTS)+ Debian 12** | SPI からの単独起動、SATA・Ethernet・MTD・MCU、地デジの受信と B-CAS 復号、LED・電源ボタン・電源断と起床タイマ、USB ホスト(EHCI+OHCI)、スワップ。試験中・非推奨(一応使えるが、復旧手段を持つ人向け。BS/CS は 6.12 では未確認) | [docs/22](22_new_kernel_612.md)・[docs/23](23_kernel_feature_inventory.md) |
+| **公式 → Debian 12 の変換** | 公式ファーム v2.60 の実機で、`debian.dlm` を公式のアップデート経路で送り、送信から ssh できるまで通して確認(約 14 分。電源の入れ直しなし)。他の利用者の機体(CECH-ZNR2J・1TB)でも、変換できたとの報告がある(Issue #30) | [docs/28](28_debian12_distribution.md)、[USER_GUIDE](release/USER_GUIDE.md) |
+| **チェーンローダー・救援モード・カーネルの `apt` 更新** | SPI の KNL スロットのチェーンローダーが、HDD の `sys1` の `/boot/vmlinux.bin` を読んで起動。読めないときは救援カーネル(BKNL)へ。IP Reset ボタンで救援モード(ssh)。カーネルは `apt`(`nasne-kernel`)で、SPI を書かずに更新・巻き戻し | [docs/28](28_debian12_distribution.md) |
+| **6.12 で動くもの** | SPI からの単独起動、SATA・Ethernet・MTD・MCU、地デジの受信と B-CAS 復号、LED・電源ボタン・電源断と起床タイマ、USB ホスト(EHCI+OHCI)、スワップ | [docs/22](22_new_kernel_612.md)・[docs/23](23_kernel_feature_inventory.md) |
+| **BS の受信・地デジ+BS の同時録画(6.12)** | 他の利用者の実電波環境で確認したとの報告(Issue #30。`nasne-xcode4drv` 1.2、`nasne-recpt1` 1.1、`fw_secondary=24`、`NASNE_RECPT1_DUAL=1`) | [docs/11](11_tv_streaming.md)、[docs/20](20_compatibility_and_reports.md) |
+
+### 未解明・未検証
+
+| 項目 | 状況 |
+|---|---|
+| 地デジの連続受信中に、約 3.5 分おきに映像・音声が約 800 KB 壊れる(Issue #34。CC エラーは出ない) | 原因は、`i2c-xcode.c` が、MCU への定期アクセス(`nasne-powerbtn`・`nasne-led`)のたびに、ARC 側の B-CAS(SCC0)の送信完了フラグまで消していたこと(報告者の調査とパッチ)。**パッチで直ることを、作者の機体で確認**(45 分で、修正前は 13 件、修正後は 0 件)。修正版カーネルは、次の配布版(v3.0.2)に入り、`nasne-kernel` の更新で配られる。長時間の安定性は検証中 |
+| `xcode4drv: i2c orphan bits ... cleared by ISR` のメッセージ | 修正版カーネルでも、数十分〜数時間に 1 回ほど出る。受信エラー・I²C のタイムアウトは出ていない。原因は未解明 |
+| 変換直後などの再起動のあと、まれに疎通が戻らず、電源の入れ直しで復帰する | 2 件(別の機体)の報告がある。原因は未解明。再現条件が分かれば追記する |
+| BS/CS | 作者の環境では未検証(上記の報告のみ) |
 
 ## F. 作者側では検証不可(別の本体が必要なもの)
 
-作者は CECH-ZNR2J を **1台しか持っていない**ため、次の項目は作者側では検証できません。別の本体をお持ちの方の確認結果(issue等)を歓迎します。
+作者の検証は主に CECH-ZNR2J で行っているため、次の項目は作者側では検証できません(別の本体や、作者の環境に無いもの(BS/CS の信号など)が要る)。お持ちの方の確認結果(issue等)を歓迎します。
 
 | 層 | 項目 | 内容 |
 |---|---|---|
@@ -162,5 +176,5 @@ HDDは複数あるため、次は作者側で確認しました(2026-10、実機
 ## 動作確認した範囲
 
 
-検証は CECH-ZNR2J の1台で、HDDは320GB・500GB・1TB を使った。ファームは v1.00 / v1.51 / v2.60(ほかの版は構造の解析のみ)。
+作者の検証は主に CECH-ZNR2J で行い、HDDは320GB・500GB・1TB を使った。ファームは v1.00 / v1.51 / v2.60(ほかの版は構造の解析のみ)。ほかのモデル・HDD での結果は、利用者の報告を [docs/20](20_compatibility_and_reports.md) に載せている。
 他のモデル(CECH-ZNR1J など)や他のファーム版数での動作は未確認です。結果をissueで共有してもらえると助かります。

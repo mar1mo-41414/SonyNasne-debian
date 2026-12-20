@@ -60,6 +60,18 @@ PWR LED は MCU の「表示コード」で決まります([docs/06](06_mcu_watc
 | 【旧】 ssh が `no matching host key type` などで失敗する | nasne の sshd が古い | `-o PubkeyAcceptedAlgorithms=+ssh-rsa -o HostKeyAlgorithms=+ssh-rsa`、RSA の鍵 |
 | 【CFW共通】 時計が1970年から始まる、`apt update` が「Release file is not valid yet」 | 基板にRTCが無い | NTP(`ntpdate`)や `fake-hwclock`。Debian イメージには組み込み済み |
 
+### 配布版(Debian 12)で、変換や更新が止まったとき
+
+> 層: 【新】
+
+| 症状 | 原因と対処 |
+|---|---|
+| 変換の途中で push ツールが終わった・PC を閉じた。nasne は PWR 緑点滅のまま、REC / LAN が点灯したまま | 更新はすでに適用されていて、nasne は起動用のファイルを待っている。`nasne_push.py serve` で配信をやり直し、電源を入れ直す([USER_GUIDE](release/USER_GUIDE.md)「途中で止まったとき」) |
+| `nasne_push.py` が「適用段の終了を確認できませんでした」と約 15 分で終わる | 正常のことがある。ssh で入れるまで、nasne の電源を切らない([USER_GUIDE](release/USER_GUIDE.md)) |
+| `apt upgrade` でカーネルを更新したら、起動しない(PWR が緑点滅のまま進まない) | 本体**背面**の IP Reset ボタンを押したまま電源を入れる(救援モード)。ssh して、`sys1` の `/boot/vmlinux.bin.prev` を `/boot/vmlinux.bin` へコピーする。起動できるときは `nasne-kernel-rollback`([docs/28](28_debian12_distribution.md)) |
+| 地デジの受信中に、数分おきに映像・音声が約 800 KB 壊れる(CC エラーは出ない) | Issue #34。修正版のカーネル(v3.0.2 以降)に更新する(`apt-get update && apt-get upgrade`、再起動)([docs/10](10_status_and_limits.md)) |
+| 再起動したが、疎通が戻らない | まれに起きる(原因未解明)。電源を入れ直す(AC を抜き差し。**off と on の間は 8 秒以上**) |
+
 ## 4. フォールバックと `official-once`
 
 > 層: 【旧】

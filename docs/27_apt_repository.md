@@ -14,7 +14,7 @@ Debian 12 変換後の nasne には、`main` が最初から設定されてい�
 
 | コンポーネント | 中身 | 保証 |
 |---|---|---|
-| `main` | このプロジェクト自身が作り、実機で確認しているパッケージ(`nasne-system`、`nasne-xcode4drv`、`nasne-recpt1`、`nasne-tools`、`nasnebian-keyring`) | プロジェクトが作り、確認したもの |
+| `main` | このプロジェクト自身が作り、実機で確認しているパッケージ(`nasne-system`、`nasne-xcode4drv`、`nasne-recpt1`、`nasne-tools`、`nasne-kernel`、`nasnebian-keyring`) | プロジェクトが作り、確認したもの |
 | `community` | **Linux 6.12 + Debian 12 の nasne の上で動かす、外部の方が作ったアプリ**のパッケージ | **配布の仲介のみ。動作の保証・サポートはありません** |
 
 `community` は、最初は空です(外部のアプリが登録されたら、ここに載ります)。**自動では有効になりません。**

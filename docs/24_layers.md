@@ -7,8 +7,8 @@ nasne の情報は、**どの前提に依存するか**で、次の 5 つの層�
 | 【固定】 | ハード・プロトコル・ブートチェーン | 基板・SoC・SPI の地図・U-Boot と 4 段目・MCU・チューナー IC・メディアエンジンのドライバ(`xcode4drv`)の仕様 | **何にも依存しない**(カーネルが何でも、公式でも自作でも同じ) |
 | 【OFW】 | 公式ファーム(OFW) | Sony の公式ファーム(カーネル + miniroot + アプリ)の挙動と仕組み。HDD 復旧、SPI のバックアップと復元(`.dlm`)、`.hai`、NV、公式 Web API | 公式の起動経路(miniroot の `init`、`00550066.dlm`) |
 | 【CFW共通】 | 自作ファームの共通部分 | `nasne-recpt1`、状態ページ、LED・電源・起床のサービス、Mirakurun などとの連携 | 自作ファーム(旧・新どちらのカーネルでも同じ) |
-| 【旧】 | 旧カーネル(安定版) | 自前ビルドの **Linux 2.6.29 + Debian 7 (wheezy)**。`nasne_setup.py` の既定。導入は公式の更新の仕組み(`00550066.dlm`)の差し替え | GPL ソース + Docker(GCC 4.3.2)、Debian 7、SPI の KNL スロット |
-| 【新】 | 新カーネル(試験中・非推奨) | **Linux 6.12 LTS + Debian 12**。SPI から単独で起動(`.dlm` を使わない) | 6.12 のソース、`newkernel/`、SPI の KNL スロットへの書き込み |
+| 【旧】 | 旧カーネル(従来版) | 自前ビルドの **Linux 2.6.29 + Debian 7 (wheezy)**。`nasne_setup.py` の既定。導入は公式の更新の仕組み(`00550066.dlm`)の差し替え | GPL ソース + Docker(GCC 4.3.2)、Debian 7、SPI の KNL スロット |
+| 【新】 | 新カーネル(配布版・開発版) | **Linux 6.12 LTS + Debian 12**。配布版は、公式の更新の仕組みで `debian.dlm` を送って導入し、SPI のチェーンローダーが HDD からカーネルを読んで起動する。自分でビルドして SPI に直接書くことも可能(開発者向け) | 配布物(`debian.dlm` など)、または 6.12 のソース・`newkernel/`・SPI の KNL スロットへの書き込み |
 
 層の関係: 【固定】は、すべての土台です。【OFW】と【CFW共通】【旧】【新】は、その上に載っています。【CFW共通】は【旧】【新】のどちらでも使えます。【旧】と【新】は、互いに独立です。
 
@@ -21,7 +21,7 @@ nasne の情報は、**どの前提に依存するか**で、次の 5 つの層�
 | [02 SPI とブートチェーン](02_boot_chain.md) | 【固定】 | 公式の起動・更新に関する節は【OFW】 |
 | [03 ファームウェア形式と HDD 紐付け](03_firmware_format.md) | 【OFW】 | 自作 `.dlm` の注入は【旧】の基礎 |
 | [04 HDD 復旧](04_hdd_recovery_guide.md) | 【OFW】 | — |
-| [05 自前カーネルと Debian 直起動](05_kernel_and_direct_boot.md) | 【旧】 | — |
+| [05 自前カーネルと Debian 直起動](05_kernel_and_direct_boot.md) | 【旧】(従来版) | — |
 | [06 MCU・ウォッチドッグ・LED・電源](06_mcu_watchdog.md) | 【固定】【CFW共通】 | 公式の挙動の節は【OFW】 |
 | [07 ドライバの ioctl と B-CAS](07_driver_ioctl_bcas.md) | 【固定】 | — |
 | [08 チューナーの I2C](08_tuner_i2c.md) | 【固定】 | 純正ソフトの解析の節は【OFW】 |
@@ -41,6 +41,9 @@ nasne の情報は、**どの前提に依存するか**で、次の 5 つの層�
 | [22 新カーネル(6.12)+ Debian 12](22_new_kernel_612.md) | 【新】 | 節 6 の SoC の癖は【固定】に近い |
 | [23 6.12 カーネルの機能一覧](23_kernel_feature_inventory.md) | 【新】 | — |
 | [26 メディアエンジンのファーム(ARC)の解析](26_media_engine_firmware.md) | 【固定】 | — |
+| [27 apt リポジトリ](27_apt_repository.md) | 【新】【CFW共通】 | — |
+| [28 Debian 12 配布版(`debian.dlm`)の仕組みと運用](28_debian12_distribution.md) | 【新】 | 導入は【OFW】の更新の仕組みを使う |
+| [25 公式アップデート経路で `.dlm` を適用する](25_official_update_push.md) | 【OFW】 | 配布版の導入が使う仕組み |
 | [Boxster ioctl のコマンド番号表](boxster_cmd_table.md) | 【固定】 | — |
 
 ## 2. 節ごとの層(混在している文書)
@@ -83,8 +86,10 @@ nasne の情報は、**どの前提に依存するか**で、次の 5 つの層�
 |---|---|---|
 | 純正のまま、壊れた HDD を交換・復旧したい | 【OFW】 | [04](04_hdd_recovery_guide.md)、(症状別は [21 節 2](21_troubleshooting.md)) |
 | 純正のまま、SPI の中身を保存しておきたい | 【OFW】 | [16](16_spi_backup_dlm.md) |
-| Debian を動かしたい(安定版) | 【旧】(導入に【OFW】の仕組みを使う) | [13](13_full_setup_from_official_hdd.md)、仕組みは [03](03_firmware_format.md)・[05](05_kernel_and_direct_boot.md) |
-| 新しいカーネル(6.12)を試したい | 【新】 | [22](22_new_kernel_612.md)、機能一覧は [23](23_kernel_feature_inventory.md) |
+| Debian 12 を動かしたい(配布版。おすすめ) | 【新】(導入に【OFW】の仕組みを使う) | [release/USER_GUIDE](release/USER_GUIDE.md)、仕組みは [28](28_debian12_distribution.md) |
+| Debian 7 を、PC でビルドして動かしたい(従来版) | 【旧】(導入に【OFW】の仕組みを使う) | [13](13_full_setup_from_official_hdd.md)、仕組みは [03](03_firmware_format.md)・[05](05_kernel_and_direct_boot.md) |
+| 6.12 カーネルを自分でビルドして SPI に書きたい | 【新】 | [22](22_new_kernel_612.md)、機能一覧は [23](23_kernel_feature_inventory.md) |
+| `apt` でカーネルやソフトを更新したい・外部の方のアプリを使いたい | 【新】【CFW共通】 | [28](28_debian12_distribution.md)、[27](27_apt_repository.md) |
 | テレビを見る・録る(カーネルは問わない) | 【CFW共通】 | [11](11_tv_streaming.md)、手順の根拠は [07](07_driver_ioctl_bcas.md)・[08](08_tuner_i2c.md)・[12](12_ts_and_bcas_decrypt.md) |
 | 状態・温度・SMART を監視したい | 【CFW共通】 | [18](18_status_page.md) |
 | 電源オフ・予約起動・LED を扱いたい | 【固定】【CFW共通】 | [06](06_mcu_watchdog.md) |
@@ -96,7 +101,7 @@ nasne の情報は、**どの前提に依存するか**で、次の 5 つの層�
 | 別のモデルやファームの版で試したい | 【固定】【OFW】 | [20 節 1](20_compatibility_and_reports.md)、[10 の F](10_status_and_limits.md)(作者側では検証不可の項目) |
 
 **調べ方の手順**(人でも AI でも同じです):
-1. 自分の環境で、**どの層を使うか**を決める。公式のままなら【OFW】、自作ファームなら【旧】か【新】(迷ったら安定版の【旧】)。どちらにも【固定】と、自作なら【CFW共通】が付きます。
+1. 自分の環境で、**どの層を使うか**を決める。公式のままなら【OFW】、自作ファームなら【新】(配布版)か【旧】(従来版。PC でビルドする)(迷ったら【新】の配布版)。どちらにも【固定】と、自作なら【CFW共通】が付きます。
 2. 上の逆引きで、文書を選ぶ。
 3. その文書の**冒頭の層の印**と、**節の見出しの下の層の印**を見て、自分の層に当てはまる節だけ読む。
 4. **確認状況は [docs/20](20_compatibility_and_reports.md)** で、自分の組み合わせ(モデル・ファーム・HDD・層)を探す。載っていなければ「未確認」です。報告を歓迎します。

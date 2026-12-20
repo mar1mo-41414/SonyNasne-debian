@@ -125,6 +125,19 @@ python3 scripts/nasne_fe.py --host <ip> t-standby
 
 nasne側に `i2cx`(バッチモード対応版)と公式ドライバが必要。BS側(`s-init` / `s-tune` / `s-scan`)は動作未確認。仕組み: [docs/08](08_tuner_i2c.md)。
 
+### `scripts/verify/check_links.py` — Markdown のリンク切れ検査
+
+git で追跡している `*.md` の相対リンクとアンカー(`#見出し`)が、リンク先にあるかを調べる(標準ライブラリだけ。コードブロックの中は無視)。
+
+```bash
+python3 scripts/verify/check_links.py              # リポジトリ全体
+python3 scripts/verify/check_links.py docs README.md   # 対象を絞る
+python3 scripts/verify/check_links.py --external   # http(s) の外部 URL も確認(ネットワークが要る)
+git config core.hooksPath .githooks                # コミット時に自動で検査する(pre-commit)
+```
+
+切れがあると終了コード 1。意図して許すリンクは、リポジトリ直下の `.linkcheck-ignore` に、理由つきで書く。
+
 ## 環境構築
 
 ### `fetch_gpl_sources.sh` / `kernel_build/`

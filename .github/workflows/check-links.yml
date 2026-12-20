@@ -1,0 +1,11 @@
+name: check-links
+# Markdown の相対リンクとアンカー(#見出し)のリンク切れを検査する(scripts/verify/check_links.py)
+on:
+  push:
+  pull_request:
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/verify/check_links.py
