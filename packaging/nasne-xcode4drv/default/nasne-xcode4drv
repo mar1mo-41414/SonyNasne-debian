@@ -1,0 +1,7 @@
+# nasne-xcode4drv の設定。変更したら再起動(モジュールはアンロードできないため、読み込み直しには再起動が要る)。
+# insmod に渡すモジュール引数(空白区切り)。例:
+#   地デジと BS/CS の同時受信(dual)で、2系統目のバッファを確保する:
+#NASNE_XCODE4DRV_OPTS="fw_secondary=24"
+#   (fw_secondary は 1.2 以降のモジュールが持つ引数。無い引数を渡すと insmod に失敗してチューナーが使えなくなる。
+#    その場合はログ /var/log/nasne-xcode4drv.log を見て、この行を消して再起動する)
+#NASNE_XCODE4DRV_OPTS=""

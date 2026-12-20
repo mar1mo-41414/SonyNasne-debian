@@ -1,3 +1,15 @@
+nasne-xcode4drv (1.2.1) nasne-bookworm; urgency=low
+
+  * The init script now reads /etc/default/nasne-xcode4drv and passes
+    NASNE_XCODE4DRV_OPTS to insmod (for example "fw_secondary=24" for
+    simultaneous terrestrial + satellite reception), so module parameters no
+    longer require editing the init script (which an upgrade would overwrite).
+    The file is a conffile; the default has no parameters. Suggested by
+    monutetsu (Issue #31).
+  * The module itself is unchanged from 1.2.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Mon, 21 Dec 2026 01:00:00 +0900
+
 nasne-xcode4drv (1.2) nasne-bookworm; urgency=medium
 
   * Merged the community fixes of PR #29 (uganikov): fixes the

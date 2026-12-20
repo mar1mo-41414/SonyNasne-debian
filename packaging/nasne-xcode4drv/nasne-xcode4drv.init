@@ -11,6 +11,8 @@
 # /proc/devices の boxster)を作る。モジュールのアンロードは無い(CONFIG_MODULE_UNLOAD なし)。MCU のウォッチドッグはカーネルの nasne-mcu ドライバが止める。
 KO=${NASNE_XCODE4DRV_KO:-/usr/local/lib/nasne/xcode4drv.ko}
 LOG=/var/log/nasne-xcode4drv.log
+# insmod に渡すモジュール引数は /etc/default/nasne-xcode4drv の NASNE_XCODE4DRV_OPTS(例: "fw_secondary=24")。
+[ -f /etc/default/nasne-xcode4drv ] && . /etc/default/nasne-xcode4drv
 DIR=/dev/vixs
 
 mknodes() {
@@ -32,7 +34,9 @@ case "$1" in
         echo "すでに読み込み済み" >> $LOG
     else
         [ -f "$KO" ] || { echo "$KO が無い" >> $LOG; echo "nasne-xcode4drv: $KO がありません" >&2; exit 1; }
-        insmod "$KO" >> $LOG 2>&1 || { echo "insmod 失敗" >> $LOG; echo "nasne-xcode4drv: 読み込みに失敗(ログ: $LOG)" >&2; exit 1; }
+        [ -n "${NASNE_XCODE4DRV_OPTS:-}" ] && echo "モジュール引数: $NASNE_XCODE4DRV_OPTS" >> $LOG
+        # shellcheck disable=SC2086
+        insmod "$KO" ${NASNE_XCODE4DRV_OPTS:-} >> $LOG 2>&1 || { echo "insmod 失敗" >> $LOG; echo "nasne-xcode4drv: 読み込みに失敗(ログ: $LOG)" >&2; exit 1; }
     fi
     mknodes || { echo "boxster が /proc/devices に無い" >> $LOG; exit 1; }
     echo "OK" >> $LOG
