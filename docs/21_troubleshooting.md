@@ -66,6 +66,7 @@ PWR LED は MCU の「表示コード」で決まります([docs/06](06_mcu_watc
 
 | 症状 | 原因と対処 |
 |---|---|
+| `--dry-run` は通るのに、送信しても変換が進まない(push ツールのログに nasne からのアクセスが出ない。PWR 緑点滅のまま REC / LAN 点灯) | PC のセキュリティソフト(ESET など)・ファイアウォールが、nasne から PC 上の Python への内向き通信(TCP 18080 / 18081、UDP 69)を、エラー表示なしにブロックしている。ESET は「ネットワークアクセストラブルシューティング」の直近のブロックに Python が出ていれば解除する。許可したら `nasne_push.py serve` で配信をやり直す([USER_GUIDE](release/USER_GUIDE.md)) |
 | 変換の途中で push ツールが終わった・PC を閉じた。nasne は PWR 緑点滅のまま、REC / LAN が点灯したまま | 更新はすでに適用されていて、nasne は起動用のファイルを待っている。`nasne_push.py serve` で配信をやり直し、電源を入れ直す([USER_GUIDE](release/USER_GUIDE.md)「途中で止まったとき」) |
 | `nasne_push.py` が「適用段の終了を確認できませんでした」と約 15 分で終わる | 正常のことがある。ssh で入れるまで、nasne の電源を切らない([USER_GUIDE](release/USER_GUIDE.md)) |
 | `apt upgrade` でカーネルを更新したら、起動しない(PWR が緑点滅のまま進まない) | 本体**背面**の IP Reset ボタンを押したまま電源を入れる(救援モード)。ssh して、`sys1` の `/boot/vmlinux.bin.prev` を `/boot/vmlinux.bin` へコピーする。起動できるときは `nasne-kernel-rollback`([docs/28](28_debian12_distribution.md)) |
