@@ -90,6 +90,6 @@ reboot
 | 必要なもの | 配布物と push ツール(PC に Python 3) | ビルドする Linux の PC(Docker・`debootstrap` など) |
 | SPI の外付け書き込み器 | 不要(失敗しても救援モード) | 導入には不要。**カーネルを壊したときの復旧に必要になりうる** |
 | カーネルの更新 | `apt`(SPI を書かない) | SPI の KNL スロットを書き換える |
-| 公式への戻し | SPI のバックアップが要る([docs/16](16_spi_backup_dlm.md)) | 同じ |
+| 公式への戻し | nasne の上から戻せる(控えとバックアップが nasne に残っていれば。[docs/29](29_return_to_official.md))。無ければ [docs/16](16_spi_backup_dlm.md) | docs/16 |
 
 旧カーネル版からの変換は、いったん公式 v2.60 へ戻してから行います([USER_GUIDE](release/USER_GUIDE.md)の「公式へ戻す」)。

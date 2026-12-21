@@ -139,6 +139,25 @@ nasne の **背面** にある **IP Reset ボタンを押したまま電源を�
 
 ## 公式へ戻す
 
+### A. Debian の nasne から、そのまま戻す(外付けの機器は不要)
+
+**条件**: 変換のとき `nasne_push.py` が HDD の `sys1` に残した「公式の控え」(`33004400/`)と「SPI のバックアップ」(`spi_backup/`)が、まだあること。**p3 は作り直すので、録画は消えます。** nasne がインターネットにつながっていることも必要です。
+
+nasne に ssh で入り(root)、次を実行します。
+
+```bash
+apt-get update && apt-get install -y git
+git clone --depth 1 https://github.com/mar1mo-41414/SonyNasne-debian.git
+cd SonyNasne-debian
+python3 scripts/ofwreturn/stage_return_ofw.py local --arm --reboot
+```
+
+ツールが、必要なものを `apt` で入れ(`xfsprogs`・`gcc`)、控えとバックアップを検査し、**問題があれば何も書き換えずに止まります**。問題なければ nasne が再起動し、**約 3〜4 分後に公式 v2.60 が起動します**(その間、電源を切らないでください)。終わったら、公式アプリ・torne から見えます。
+
+仕組みと、失敗したときの見方は [docs/29](../29_return_to_official.md) にあります。
+
+### B. 控えかバックアップが無いとき(外付けの書き込み器が要ります)
+
 1. SPI フラッシュを公式の内容へ書き戻す(**変換の前に取ったバックアップが必要です**。取らずに変換しないでください)。
 2. HDD を公式の初期状態へ作り直す。**録画は戻りません。**
 3. **作り直した HDD の `sys1` には、最初から「NV リセット版」(`nvreset.dlm`。作り方は `docs/04`・`docs/16`)の `00550066.dlm` を置いてください。** 本体の NV(設定用の領域)が、以前の HDD の登録状態を覚えているため、公式を普通に置くと **PWR 赤点灯・REC / LAN 点灯で止まります**。NV リセット版は、NV を退避してから消去し、公式に作り直させます(1 回だけ動き、2 回目からは何もしません)。

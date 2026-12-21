@@ -28,6 +28,9 @@ case "$1" in
     ;;
   stop)
     [ -f $PIDFILE ] && kill $(cat $PIDFILE) 2>/dev/null
+    # 受信中のプロセスが終わりきる前に次の start が bind に失敗して、サーバーが止まったままになるのを防ぐ(終わるまで最大 20 秒待つ)
+    n=0; while pgrep -x nasne-recpt1 >/dev/null 2>&1 && [ $n -lt 20 ]; do n=$((n+1)); sleep 1; done
+    pgrep -x nasne-recpt1 >/dev/null 2>&1 && pkill -9 -x nasne-recpt1 && sleep 1
     rm -f $PIDFILE
     ;;
   restart|force-reload) $0 stop; sleep 1; $0 start ;;

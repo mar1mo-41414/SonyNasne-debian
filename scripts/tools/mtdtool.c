@@ -44,6 +44,11 @@ static int allowed(unsigned long off,unsigned long len){
     if(off>=0x0b0000&&end<=0x0d0000) return 1;
     if(off>=0x100000&&end<=0x380000) return 1;
     if(off>=0x380000&&end<=0x600000) return 1;
+#ifdef ALLOW_RFS_HEAD
+    /* 公式へ戻す専用ビルド(-DALLOW_RFS_HEAD): 配布版の変換は、SPI の RFS の先頭 64KB(0x600000-0x60ffff)に自前 miniroot を書く。
+     * 公式へ戻すときだけ、ここを公式の内容へ書き戻す。通常のビルドでは許可しない(RFS は触れない方針) */
+    if(off>=0x600000&&end<=0x610000) return 1;
+#endif
     return 0;
 }
 
