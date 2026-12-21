@@ -1929,6 +1929,15 @@ static int listen_port(unsigned long port) {
                 if (!any) break;
                 msleep(100);
             }
+            if (sg_fd >= 0) {		/* 共有の GENERIC を閉じてから終わる。ドライバは fd を閉じても GENERIC を解放しないので、閉じずに終わると、サービスを再起動するたびに1本ずつ残り、数回〜十数回でドライバのフレーム記述子が尽きる(FAILED02 → 受信不能、最後は xcode4drv の Oops。11.129 で再現) */
+                fd = sg_fd;
+                if ((sg_h0 || sg_h1) && fw_alive()) {
+                    clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = sg_h0; tb[0xa8 / 4] = sg_h1; tb[0xb0 / 4] = 0x400; ioc(tb, 0xb4, 0x2f, 5000);
+                    lgx("single generic: closed by parent at exit", sg_h0);
+                }
+                sys3(SYS_unlink, (long)SG_FILE, 0, 0);
+                sys3(SYS_close, sg_fd, 0, 0); sg_fd = -1; sg_h0 = sg_h1 = 0;
+            }
             sys3(SYS_close, ls, 0, 0);
             err("nasne-recpt1: terminated\n");
             return 0;

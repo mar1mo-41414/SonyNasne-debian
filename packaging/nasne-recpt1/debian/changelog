@@ -1,3 +1,19 @@
+nasne-recpt1 (1.2.1) nasne-bookworm; urgency=medium
+
+  * Dual-tuner mode: the parent process now closes the shared GENERIC stream
+    when it exits (SIGTERM). The driver does not free a stream when its file
+    descriptor is closed, so every restart of the service used to leave one
+    stream behind; after about ten restarts the driver ran out of frame
+    descriptors ("txc_create_frame : FAILED02"), reception stopped, and an
+    xcode4drv oops could follow. Reproduced on a real unit (terrestrial only);
+    after the fix the stream handle is reused across restarts.
+  * Known remaining issue (under investigation): in dual-tuner mode, a reboot
+    after about a dozen quick service restarts can still hang. Single-tuner
+    mode (the default) never opens the shared stream at start-up, and a
+    reboot after repeated restarts was fine in our test.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Mon, 21 Dec 2026 19:00:00 +0900
+
 nasne-recpt1 (1.2) nasne-bookworm; urgency=medium
 
   * Dual-tuner mode: take over hmasa7's PR #20 and #21.
