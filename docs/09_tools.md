@@ -54,7 +54,7 @@ python3 scripts/dlm_mng.py selftest <00110022.dlm>                              
 
 > 層: 【OFW】
 
-[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す)/ `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)。
+[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)。
 
 ### `nasne_hai.py` — HDD登録情報(`.hai`)
 

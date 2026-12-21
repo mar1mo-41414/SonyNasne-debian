@@ -5,6 +5,11 @@ SPIの吸い出し等は不要。手順は docs/04_hdd_recovery_guide.md。Pytho
   phase1 <公式.dlm> <sys1ディレクトリ>        ステップ1用。00550066.dlmを「ヘッダ+8=0」版にして置き、00110022.dlmを消す。
                                                 nasneを1回起動すると、本体のinitがこの本体の個体IDで00110022.dlmを自動生成する
   read-id <sys1ディレクトリ または 00110022.dlm> 自動生成された00110022.dlmから個体ID(16桁の16進)を表示する
+  onepass <公式.dlm> <sys1ディレクトリ> [--mngfix <バイナリ>]
+                                                1回の起動で済む版(推奨)。sys1に「自己修復する00550066.dlm」だけを置く。nasneを1回起動すると、
+                                                本体のinitが00110022.dlmを(不完全版で)自動生成し、起動フックがprocmngより前に完全版へ直す。
+                                                p3が未初期化(mkdisk --p3 raw)なら、XFS作成・p3の初期構造・HDD登録情報(.hai)まで本体上で作る。
+                                                PC側で個体IDを読み取る手順(phase1→read-id→final)も、p3のp3initも要らない。要 mipsel-linux-gnu-gcc
   final <公式.dlm> <sys1ディレクトリ> --chipid <16桁hex>
                                                 ステップ2用。完全なsys1(00550066.dlm / 00110022.dlm / 11002200 / 33004400)を作る
   verify <sys1ディレクトリ>                     sys1の内容をinitと同じ規則で検査する(CRC・日付の整合など)
@@ -73,6 +78,51 @@ def cmd_phase1(a):
     print(f"{a.sys1}/00550066.dlm : ヘッダ+8=0版を書き込みました({len(patched)} バイト)")
     print(f"{a.sys1}/00110022.dlm : 無し(nasneが初回起動で自動生成します)")
     print("次: HDDをnasneに挿して電源を入れ、数分待って電源を切り、HDDをPCに戻して read-id を実行")
+
+
+def _find_src(name):
+    here = os.path.dirname(os.path.abspath(__file__))
+    for d in ("tools", "userspace_tools"):
+        p = os.path.join(here, d, name)
+        if os.path.exists(p):
+            return p
+    sys.exit(f"エラー: ソース {name} が scripts/tools にも scripts/userspace_tools にも無い")
+
+
+def _build_mngfix(out):
+    """起動フックが使う mngfix(MIPS 静的バイナリ、約 10KB)を、ソースからビルドする(バイナリは配布しない方針)。"""
+    import shutil
+    import subprocess
+    cc = shutil.which("mipsel-linux-gnu-gcc")
+    if not cc:
+        sys.exit("エラー: mipsel-linux-gnu-gcc が無い。`sudo apt install gcc-mipsel-linux-gnu` を実行するか、ビルド済みを --mngfix で渡してください")
+    flags = ["-nostdlib", "-static", "-fno-pic", "-mno-abicalls", "-mips32r2", "-O2", "-ffreestanding",
+             "-fno-tree-loop-distribute-patterns", "-fno-stack-protector", "-e", "__start"]
+    r = subprocess.run([cc] + flags + ["-o", out, _find_src("mngfix.c")], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"エラー: mngfix のビルドに失敗\n{r.stderr}")
+
+
+def cmd_onepass(a):
+    import tempfile
+    import mngfix_dlm
+    need_mounted(a.sys1, "sys1")
+    with tempfile.TemporaryDirectory() as td:
+        mf = a.mngfix
+        if not mf:
+            mf = os.path.join(td, "mngfix")
+            _build_mngfix(mf)
+        out = mngfix_dlm.build(a.package, open(mf, "rb").read())
+    os.makedirs(a.sys1, exist_ok=True)
+    tmp = os.path.join(a.sys1, "00550066.dlm.new")
+    open(tmp, "wb").write(out)
+    os.replace(tmp, os.path.join(a.sys1, "00550066.dlm"))
+    mng = os.path.join(a.sys1, "00110022.dlm")
+    if os.path.exists(mng):
+        os.remove(mng)
+    print(f"{a.sys1}/00550066.dlm : 自己修復版を書き込みました({len(out)} バイト、ヘッダ+8=0)")
+    print(f"{a.sys1}/00110022.dlm : 無し(nasneが初回起動で自動生成し、起動フックが完全版に直します)")
+    print("次: HDDをアンマウントしてnasneに挿し、電源を入れる(PWR点灯とアプリの表示まで数分)。結果は sys1 の mngfix.log に残ります")
 
 
 def cmd_read_id(a):
@@ -234,7 +284,7 @@ def cmd_mkdisk(a):
     _run(["wipefs", "-a", dev])
     open(dev, "r+b").write(b"\0" * (8 << 20))                       # 先頭8MB(区画表・旧署名)を消す
     layout = "label: dos\nunit: sectors\nstart=2048, size=524288, type=83, bootable\nstart=526336, size=2097152, type=83\n"
-    if a.p3 == "xfs":
+    if a.p3 in ("xfs", "raw"):
         layout += "start=2623488, type=83\n"
     subprocess.run(["sfdisk", "--force", dev], input=layout, text=True, capture_output=True, check=True)
     _run(["partprobe", dev])
@@ -244,7 +294,10 @@ def cmd_mkdisk(a):
     _run(["mkfs.ext3", "-q", "-F", "-L", "sys2", p(2)])
     if a.p3 == "xfs":
         _mkfs_p3(p(3), size)
-    print("完了: sys1(ext3)・sys2(ext3)" + ("・user(XFS)" if a.p3 == "xfs" else "") + "。次: sys1をマウントして v100 または phase1/final")
+    elif a.p3 == "raw":
+        with open(p(3), "r+b") as f:                                 # 先頭8MBをゼロにする(onepass の起動フックが「未初期化」と判定する)
+            f.write(b"\0" * (8 << 20))
+    print("完了: sys1(ext3)・sys2(ext3)" + ("・user(XFS)" if a.p3 == "xfs" else ("・p3(未初期化)" if a.p3 == "raw" else "")) + "。次: sys1をマウントして onepass(推奨)、または v100 / phase1→final")
 
 
 def hdr(path):
@@ -287,15 +340,16 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("phase1"); p.add_argument("package"); p.add_argument("sys1")
     p = sub.add_parser("read-id"); p.add_argument("path")
+    p = sub.add_parser("onepass"); p.add_argument("package"); p.add_argument("sys1"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)")
     p = sub.add_parser("final"); p.add_argument("package"); p.add_argument("sys1"); p.add_argument("--chipid", required=True)
     p = sub.add_parser("verify"); p.add_argument("sys1")
     p = sub.add_parser("v100"); p.add_argument("dlm"); p.add_argument("sys1")
     p = sub.add_parser("p3init"); p.add_argument("p3"); p.add_argument("--chipid", required=True); p.add_argument("--device", required=True)
     p = sub.add_parser("hai"); p.add_argument("p3"); p.add_argument("--chipid", required=True); p.add_argument("--device", required=True)
-    p = sub.add_parser("mkdisk"); p.add_argument("device"); p.add_argument("--serial", required=True); p.add_argument("--p3", choices=["xfs", "none"], default="xfs"); p.add_argument("--p3-only", action="store_true", help="p3(XFS)だけ作り直す(sys1・sys2は消さない)")
+    p = sub.add_parser("mkdisk"); p.add_argument("device"); p.add_argument("--serial", required=True); p.add_argument("--p3", choices=["xfs", "raw", "none"], default="xfs", help="xfs=XFSを作る / raw=区画だけ作って未初期化(onepassで本体が初期化) / none=区画を作らない"); p.add_argument("--p3-only", action="store_true", help="p3(XFS)だけ作り直す(sys1・sys2は消さない)")
     a = ap.parse_args()
     globals()["ALLOW_UNMOUNTED"] = a.allow_unmounted
-    {"phase1": cmd_phase1, "read-id": cmd_read_id, "final": cmd_final, "verify": cmd_verify, "v100": cmd_v100, "mkdisk": cmd_mkdisk, "hai": cmd_hai, "p3init": cmd_p3init}[a.cmd](a)
+    {"phase1": cmd_phase1, "onepass": cmd_onepass, "read-id": cmd_read_id, "final": cmd_final, "verify": cmd_verify, "v100": cmd_v100, "mkdisk": cmd_mkdisk, "hai": cmd_hai, "p3init": cmd_p3init}[a.cmd](a)
 
 
 if __name__ == "__main__":

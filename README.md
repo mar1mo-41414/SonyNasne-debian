@@ -47,6 +47,7 @@ SIE(旧SCE)製ネットワークレコーダー **nasne**(CECH-ZNR2J・ZNR1J、C
 
 **[docs/04_hdd_recovery_guide.md](docs/04_hdd_recovery_guide.md)** を読んでください。HDDの区画作成とファイルのコピーだけで、
 交換用HDDにnasneを復旧できる手順です(SPIの吸い出しは不要。**v1.00のファームも不要**で、公式v2.60だけで復旧できます)。
+区画を作って自己修復版の `00550066.dlm` を置くだけで、**1回の起動で復旧が終わる**手順(`onepass`)があります。
 
 ## できること / できないこと
 
@@ -178,7 +179,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
    ├─ build_dlm.py            … .dlm の構築(ヘッダ/CRC)
    ├─ dlm_mng.py              … 00110022.dlm(マネージャ)の解析・生成
    ├─ ofw_tool.py             … 公式ファームパッケージの分解
-   ├─ nasne_hdd_rebuild.py    … HDD復旧用ツール(mkdisk / phase1 / read-id / final / p3init / verify)
+   ├─ nasne_hdd_rebuild.py    … HDD復旧用ツール(mkdisk / onepass / phase1 / read-id / final / p3init / verify)
    ├─ nasne_hai.py            … HDD登録情報 `.hai` の復号・生成
    ├─ nasne_db.py             … 録画DB(`00000015/*.dat`)の復号・暗号化
    ├─ nasne_setup.py          … 公式ファームから Debian 直起動の `.dlm` までを1コマンドで作る(`check` / `build`)
