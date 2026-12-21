@@ -1,3 +1,26 @@
+nasne-recpt1 (1.3) nasne-bookworm; urgency=medium
+
+  * New option --bs-power (NASNE_RECPT1_BS_POWER=1 in /etc/default/nasne-recpt1):
+    turn on the BS/CS antenna (LNB) power, about 15 V on the antenna input,
+    when the satellite tuner is initialised. It writes 0x20 to register 0x14
+    of the satellite demodulator (bus 1, 8-bit address 0x22), the same write
+    the official firmware does when its "BS power supply" setting is on
+    (found by static analysis of the official dtvtuner, reported in Issue #35).
+    Measured on real units: the official firmware gives about 14.8 V with the
+    setting on and 0 V off; with this option the Debian image gives 15 V after
+    the first satellite tuning and 0 V again when the register is cleared.
+  * The option is OFF by default and the power is never switched off by
+    nasne-recpt1 (BS and CS, and both tuners in dual-tuner mode, share one
+    LNB; it stays on until the next reboot, or write 0x00 to register 0x14
+    with i2cx). Do NOT enable it when the input is connected to a CATV line,
+    a booster or a splitter: 15 V may damage them. Only for an antenna
+    connected directly.
+  * No change in behaviour unless the option is given. Reception itself
+    (BS/CS) has not been verified by the author (no satellite signal here);
+    only the supply voltage has.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Tue, 22 Dec 2026 08:40:00 +0900
+
 nasne-recpt1 (1.2.1) nasne-bookworm; urgency=medium
 
   * Dual-tuner mode: the parent process now closes the shared GENERIC stream

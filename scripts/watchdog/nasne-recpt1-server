@@ -18,6 +18,8 @@ BIN=/usr/local/sbin/nasne-recpt1
 PORT=${NASNE_RECPT1_PORT:-8301}
 # 地デジと衛星(BS/CS)を同時に使う(試験的。既定は従来どおり1系統)には、/etc/default/nasne-recpt1 に NASNE_RECPT1_DUAL=1 と書いて restart
 OPTS=""; [ "$NASNE_RECPT1_DUAL" = 1 ] && OPTS="--dual-tuner"
+# BS/CS のアンテナ給電(約15V)を nasne から出す(アンテナに直接つなぐとき。CATV・ブースター・分配器にはつながない)には、NASNE_RECPT1_BS_POWER=1 と書いて restart
+[ "$NASNE_RECPT1_BS_POWER" = 1 ] && OPTS="$OPTS --bs-power"
 PIDFILE=/var/run/nasne-recpt1-server.pid
 case "$1" in
   start)

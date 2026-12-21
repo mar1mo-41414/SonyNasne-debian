@@ -14,6 +14,7 @@
  *   5. 復号済みTS(元画質)を出力。PSIストリームから PAT(元のもの。NITのPIDを含む)と NIT/SDT/EIT/TOT 等のSI(PID 0x10-0x14,0x23,0x24,0x26-0x28)を混ぜる(番組表用)。
  *   6. 終了時(秒数経過・シグナル・出力切断)に必ずストリームをCLOSEしてから終了する(開いたまま終わるとnasneが固まることがある)。
  * 排他: 既定は /tmp/nasne-recpt1.lock を flock(チューナーは1系統のみ。地デジも衛星も同じロック)。
+ *   --bs-power: 衛星の初期化で、アンテナ(LNB)給電(約15V)を ON にする。既定は何もしない(CATV・ブースター・分配器には使わない)。OFF は書かない。
  *   --dual-tuner(試験的): 地デジ用 /tmp/nasne-recpt1-T.lock と衛星用 -S.lock に分け、地デジと衛星を同時に使えるようにする。
  *   このとき、使用中のセッションは従来のロック(/tmp/nasne-recpt1.lock)を共有ロック(LOCK_SH)で持つので、
  *   nasne-ledd・nasne-waked・/status が「どれかが使用中」を従来どおり排他ロックの失敗で検知できる。
@@ -93,7 +94,7 @@ static int streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b
 #define SIGTERM_ 15
 
 static long fd;
-static int owner_mode;			/* 1 のとき、このプロセスは系統の担当プロセス (担当プロセス方式。設計の経緯は Issue #12 の議論) */
+static int owner_mode;			/* 1 のとき、このプロセスは系統の担当プロセス (担当プロセス方式。設計書: docs/claude/2026-11-10-dual-owner-process-design.md) */
 static int owner_keep_g;		/* 段階2: 担当が自系統の GENERIC を保持して使い回す */
 static int owner_has_g;			/* 担当が GENERIC を保持している (h_g0/h_g1 が有効) */
 static volatile int stop_flag;
@@ -225,7 +226,14 @@ static unsigned long tun_s_w_raw(const unsigned char *bytes, int n) {
     return xfer(DEMOD_S, 1, d, 2 + n, 1);
 }
 
+/* --bs-power: 衛星の初期化で、アンテナ(LNB)給電を ON にする(既定は触らない)。
+ * 純正 dtvtuner は、BS 給電の設定が ON のとき、衛星側の復調 IC(バス1・0x22)の reg 0x14 に 0x20 を書く(OFF は 0x00)。
+ * 純正ファームの bsPowerSupplySet で、F 端子の電圧 約14.8V(ON)/0V(OFF)を実測済み(docs/23)。
+ * OFF は書かない: BS と CS(dual 時は両方)が同じ LNB を共有し、片方の終了で切ると、もう一方の受信が止まるため。切るのは再起動(電源を入れ直し)。 */
+static int bs_power;
+
 static void fe_init_s(void) {
+    if (bs_power) dem_s_w(0x14, 0x20);
     static const unsigned char init_tuner[9] = { 0x00, 0x03, 0x13, 0xdc, 0x85, 0x12, 0x01, 0xe6, 0x1e };
     unsigned char c8_init[4];
     c8_init[0] = 0xfe; c8_init[1] = TUNER_S_B; c8_init[2] = 0x02; c8_init[3] = 0x53;
@@ -1929,7 +1937,7 @@ static int listen_port(unsigned long port) {
                 if (!any) break;
                 msleep(100);
             }
-            if (sg_fd >= 0) {		/* 共有の GENERIC を閉じてから終わる。ドライバは fd を閉じても GENERIC を解放しないので、閉じずに終わると、サービスを再起動するたびに1本ずつ残り、数回〜十数回でドライバのフレーム記述子が尽きる(FAILED02 → 受信不能、最後は xcode4drv の Oops。11.129 で再現) */
+            if (sg_fd >= 0) {		/* 共有の GENERIC を閉じてから終わる。ドライバは fd を閉じても GENERIC を解放しないので、閉じずに終わると、サービスを再起動するたびに1本ずつ残り、数回〜十数回でドライバのフレーム記述子が尽きる(FAILED02 → 受信不能、最後は xcode4drv の Oops。実機で再現) */
                 fd = sg_fd;
                 if ((sg_h0 || sg_h1) && fw_alive()) {
                     clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = sg_h0; tb[0xa8 / 4] = sg_h1; tb[0xb0 / 4] = 0x400; ioc(tb, 0xb4, 0x2f, 5000);
@@ -2039,6 +2047,7 @@ int main_c(long *sp) {
         else if (streq(a, "--scan-sat")) do_scan = 2;
         else if (streq(a, "--scan-all")) do_scan = 3;
         else if (streq(a, "-v")) verbose = 1;
+        else if (streq(a, "--bs-power")) bs_power = 1;       /* 衛星の初期化でアンテナ給電(約15V)を入れる。CATV・ブースターには使わない。既定は OFF */
         else if (streq(a, "--dual-tuner")) dual_mode = 1;       /* 地デジと衛星を同時に使う(試験的)。既定は従来どおり1系統 */
         else if (streq(a, "--device") || streq(a, "--lnb") || streq(a, "--udp") || streq(a, "--port") || streq(a, "--http")) ai++;
         else if (a[0] == '-' && a[1] == '-') { /* --b25 --strip 等の recpt1 オプションは無視 */ }
