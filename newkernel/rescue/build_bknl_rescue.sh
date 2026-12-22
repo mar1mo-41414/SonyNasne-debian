@@ -13,8 +13,8 @@ mkdir -p "$WORK"
 INIT_DEFS=-DRESCUE_ALWAYS bash "$HERE/mk_rescue_root.sh" "$WORK/root_bknl" "$DB" - >/dev/null
 [ "$MODE" = dev ] || export NASNE_NO_LOCAL_ENV=1
 # 救援カーネルは systemd を動かさない。配布イメージ(systemd)のために nasne_defconfig へ足した設定(cgroup・名前空間・seccomp・
-# fanotify・autofs・tmpfs/ext4 の ACL、IPv6 など)は、救援側では切って、スロット(2,621,440 B)に収める(足したままだと約 64KB 超える)。
-SYSTEMD_ONLY="-d CGROUPS -d NAMESPACES -d SECCOMP_FILTER -d SECCOMP -d FANOTIFY -d AUTOFS_FS -d TMPFS_POSIX_ACL -d TMPFS_XATTR -d EXT4_FS_POSIX_ACL -d EXT4_FS_SECURITY -d IPV6"
+# fanotify・autofs・tmpfs/ext4 の ACL、IPv6、configfs など)は、救援側では切って、スロット(2,621,440 B)に収める(足したままだと約 64KB 超える)。
+SYSTEMD_ONLY="-d CGROUPS -d NAMESPACES -d SECCOMP_FILTER -d SECCOMP -d FANOTIFY -d AUTOFS_FS -d TMPFS_POSIX_ACL -d TMPFS_XATTR -d EXT4_FS_POSIX_ACL -d EXT4_FS_SECURITY -d IPV6 -d CONFIGFS_FS"
 XC_CONFIG_EXTRA="-e RD_XZ -d RD_GZIP -e INITRAMFS_COMPRESSION_XZ -d INITRAMFS_COMPRESSION_GZIP --set-val INITRAMFS_ROOT_UID -1 --set-val INITRAMFS_ROOT_GID -1 $SYSTEMD_ONLY" \
   INITRAMFS="$WORK/root_bknl" OUT_DIR="$WORK/kernel" "$NK/build.sh" > "$WORK/kernel-build.log" 2>&1
 python3 "$HERE/zopfli_segment.py" "$TPL" "$WORK/BKNL_rescue.bin" --kernel "$WORK/kernel/vmlinux.knl.bin" --slot BKNL --iters 50
