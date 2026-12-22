@@ -9,6 +9,16 @@
  *   - GPIO_I_CTRL のビット(29-ブロック)を落として I2C マスタモードにする
  *   - 速度: CONFIG のクロック分周 = 27MHz/(4*分周)。MCU は低速(10kHz = 分周 675)が前提。
  *     以前 100kHz(分周 67)で直叩きしたら MCU 側の I2C が固まった(電源サイクルが必要になった)ので、既定は 10kHz。
+ *
+ * 2026-12-22: ハードウェア・ミューテックスの排他を直した(Issue #30 の報告とパッチ案に基づく)。
+ *   - xcode4drv(XC_SOC_BUILD)も ID4 に 9 を使うので、同じ ID だと、相手が掴んでいても「自分が取れた」と誤判定していた。
+ *     ID を 0xB に分けた(ARC ファームは 0x2、xcode4drv は 0x9 / 0xA)。
+ *   - 取れないあいだは割り込みを有効にして待ち(trylock)、取れたときだけ割り込み禁止で短く(通常 約6.5ms)完走させて即解放する。
+ *     xcode4drv は非同期完了までミューテックスを持ち続け、新規投入は割り込み禁止下で無限に待つので、
+ *     ロックを持ったままスリープすると 1 CPU では双方向のデッドロックになる(単一 CPU 前提)。
+ *   - 自ブロックの残留ラッチを送信前に W1C で消す。
+ *   MCU の再起動指令([0x04,0x02])が、二重利用モードの再起動のあと取りこぼされる不具合(不応答)の対策。
+ *   実機での実測: 修正前は 4 回中 2 回、最初の指令が無視された(+8〜11 秒遅れ)。修正後は 7 回すべて初回で効いた。
  */
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -16,14 +26,13 @@
 #include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/jiffies.h>
-#include <linux/mutex.h>
 #include <asm/mach-xcode/xcode-soc.h>
 
 #define SOC_CG_RESET_REG	0x0000
 #define  PPC_RESET		0x00000200
 #define SOC_INTERLOCK1		0x0444
 #define  ID4_SHIFT		16
-#define  DRV_ID			9
+#define  DRV_ID			0xB	/* xcode4drv(XC_SOC_BUILD=9) と衝突しない空き ID4 */
 #define SOC_PPC_CLOCK_CTRL	0x10a0
 #define SOC_PPC_INT_STATUS	0x1094
 #define SOC_PPC_MIPS_INT_MASK	0x109c
@@ -42,19 +51,12 @@ struct xi2c {
 	u32 period, timeout;
 };
 
-/* 両ブロックの DRV_ID が同じなので、HW ロックの取得から解放まで直列化する。 */
-static DEFINE_MUTEX(xi2c_xfer_lock);
-
-static int xi2c_lock_hw(void)
+static bool xi2c_trylock_hw(void)
 {
-	int tries = 0;
-
-	while (((xcode_soc_read(SOC_INTERLOCK1) >> ID4_SHIFT) & 0xf) != DRV_ID) {
-		if (++tries > 100000)
-			return -EBUSY;
-		xcode_soc_write(SOC_INTERLOCK1, (DRV_ID & 0xf) << ID4_SHIFT);
-	}
-	return 0;
+	if (((xcode_soc_read(SOC_INTERLOCK1) >> ID4_SHIFT) & 0xf) != 0)
+		return false;
+	xcode_soc_write(SOC_INTERLOCK1, (DRV_ID & 0xf) << ID4_SHIFT);
+	return ((xcode_soc_read(SOC_INTERLOCK1) >> ID4_SHIFT) & 0xf) == DRV_ID;
 }
 
 static void xi2c_unlock_hw(void)
@@ -65,13 +67,12 @@ static void xi2c_unlock_hw(void)
 	}
 }
 
-static int xi2c_msg(struct xi2c *x, struct i2c_msg *m)
+static int xi2c_msg_atomic(struct xi2c *x, struct i2c_msg *m)
 {
 	bool wr = !(m->flags & I2C_M_RD);
 	u32 owned = x->m_done | x->m_arb | x->m_busy;
 	u32 st = 0, cmd;
-	unsigned long deadline = jiffies + msecs_to_jiffies(200);
-	int i, k, err;
+	int i, k, err, poll;
 
 	if (m->len < 1 || m->len > 60)
 		return -EINVAL;
@@ -89,12 +90,16 @@ static int xi2c_msg(struct xi2c *x, struct i2c_msg *m)
 			xcode_soc_write(x->off_load, w);
 		}
 	}
+	/* 前回転送の残留ラッチを自ブロック分だけ事前クリアし、誤完了判定を防ぐ。 */
+	xcode_soc_write(SOC_PPC_INT_STATUS, owned);
 	xcode_soc_write(x->off_config, (x->timeout << 16) | x->period);
 	cmd = ((u32)m->addr << 16) | (wr ? CMD_WRITE : 0) | CMD_START | CMD_STOP | m->len;
 	xcode_soc_write(x->off_cmd, cmd);
 
+	/* ロック保持中にスリープすると 1 CPU 環境で xcode4drv の HW_MUTEX 待ちとデッドロックするため、
+	 * 割り込み禁止下でも動作する udelay ポーリングで最大 100ms 以内に完走させる(通常 6B 読出は約 6.5ms)。 */
 	err = -ETIMEDOUT;
-	while (time_before(jiffies, deadline)) {
+	for (poll = 0; poll < 1000; poll++) {
 		st = xcode_soc_read(SOC_PPC_INT_STATUS);
 		if (st & (x->m_arb | x->m_busy)) {
 			err = -EIO;
@@ -104,7 +109,7 @@ static int xi2c_msg(struct xi2c *x, struct i2c_msg *m)
 			err = (xcode_soc_read(x->off_cmd) & CMD_ERROR) ? -ENXIO : 0;
 			break;
 		}
-		usleep_range(100, 300);
+		udelay(100);
 	}
 	xcode_soc_write(SOC_PPC_INT_STATUS, st & owned);	/* 自ブロックの観測済みラッチだけ W1C */
 
@@ -124,22 +129,35 @@ static int xi2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
 	struct xi2c *x = i2c_get_adapdata(adap);
 	u32 owned = x->m_done | x->m_arb | x->m_busy;
 	u32 saved;
-	int i, err = 0;
+	unsigned long flags;
+	bool locked = false;
+	int i, tries, err = 0;
 
-	mutex_lock(&xi2c_xfer_lock);
-	err = xi2c_lock_hw();
-	if (err)
-		goto out;
+	/* xcode4drv は非同期完了まで INTERLOCK1=9 を保持し、新規投入は割り込み禁止下で無限スピンする。
+	 * 双方向デッドロックを避けるため、待ち中は割り込みを有効に保ち、trylock 成功時のみ割り込み禁止で完走させる。 */
+	for (tries = 0; tries < 200; tries++) {
+		local_irq_save(flags);
+		if (xi2c_trylock_hw()) {
+			locked = true;
+			break;
+		}
+		local_irq_restore(flags);
+		if (irqs_disabled())
+			udelay(1000);
+		else
+			usleep_range(500, 1000);
+	}
+	if (!locked)
+		return -EBUSY;
 
 	/* 自ブロックの完了・仲裁失敗・BUSY だけを退避し、他の割り込みはそのままにする。 */
 	saved = xcode_soc_read(SOC_PPC_MIPS_INT_MASK) & owned;
 	xcode_soc_rmw(SOC_PPC_MIPS_INT_MASK, owned, 0);
 	for (i = 0; i < num && !err; i++)
-		err = xi2c_msg(x, &msgs[i]);
+		err = xi2c_msg_atomic(x, &msgs[i]);
 	xcode_soc_rmw(SOC_PPC_MIPS_INT_MASK, owned, saved);
 	xi2c_unlock_hw();
-out:
-	mutex_unlock(&xi2c_xfer_lock);
+	local_irq_restore(flags);
 	return err ? err : num;
 }
 
@@ -183,6 +201,7 @@ static int xi2c_probe(struct platform_device *pdev)
 	if (of_property_read_bool(dev->of_node, "vixs,init-ppc")) {
 		xcode_soc_rmw(SOC_CG_RESET_REG, PPC_RESET, 0);
 		xcode_soc_write(SOC_PPC_CLOCK_CTRL, 0x3c);
+		udelay(100);
 	}
 
 	x->adap.owner = THIS_MODULE;
@@ -190,9 +209,9 @@ static int xi2c_probe(struct platform_device *pdev)
 	x->adap.dev.parent = dev;
 	x->adap.dev.of_node = dev->of_node;
 	x->adap.nr = block;
-	snprintf(x->adap.name, sizeof(x->adap.name), "xcode-i2c%d", block);
+	snprintf(x->adap.name, sizeof(x->adap.name), "xcode-i2c%u", block);
 	i2c_set_adapdata(&x->adap, x);
-	return i2c_add_numbered_adapter(&x->adap) ?: 0;
+	return i2c_add_numbered_adapter(&x->adap);
 }
 
 static const struct of_device_id xi2c_of_match[] = {
@@ -202,10 +221,13 @@ static const struct of_device_id xi2c_of_match[] = {
 MODULE_DEVICE_TABLE(of, xi2c_of_match);
 
 static struct platform_driver xi2c_driver = {
-	.probe	= xi2c_probe,
-	.driver	= { .name = "xcode-i2c", .of_match_table = xi2c_of_match },
+	.probe = xi2c_probe,
+	.driver = {
+		.name = "xcode-i2c",
+		.of_match_table = xi2c_of_match,
+	},
 };
 module_platform_driver(xi2c_driver);
 
-MODULE_DESCRIPTION("ViXS XCode 4210 hardware I2C master");
+MODULE_DESCRIPTION("ViXS XCode 4210 I2C master");
 MODULE_LICENSE("GPL");

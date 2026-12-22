@@ -113,14 +113,26 @@ static int mcu_power_off(struct sys_off_data *data)
 	return NOTIFY_DONE;
 }
 
-/* 再起動: MCU に再起動を頼む([0x04,0x02]。ベンダーの reset.c と同じ)。MCU が電源を入れ直すので、cold boot で起動し直す */
+/*
+ * 再起動: MCU に再起動を頼む([0x04,0x02]。ベンダーの reset.c と同じ)。MCU が電源を入れ直すので、cold boot で起動し直す。
+ *
+ * [0x10,0x51] + [0x04,0x02] を続けて書いても、MCU が再起動しないことがある(I2C は成功を返す。二重利用モードでサービスの
+ * 再起動を繰り返したあと、まれに。実機の LED 観測で、MCU が応じないだけと分かった)。そのとき [0x04,0x02] だけを繰り返したら
+ * MCU が再起動した例がある(効かない例もあり、MCU 側の原因は未特定)。
+ * 通常は書き込みの約3.3秒後に再起動するので、5 秒待ち、再起動しなければ [0x04,0x02] だけを 4 秒おきに最大 8 回繰り返す。
+ */
 static int mcu_restart(struct sys_off_data *data)
 {
 	struct mcu *m = data->cb_data;
+	int i;
 
 	mcu_write(m, 0x10, 0x51);
 	mcu_write(m, 0x04, 0x02);
-	mdelay(3000);
+	mdelay(5000);
+	for (i = 0; i < 8; i++) {		/* 再起動しなかった */
+		mcu_write(m, 0x04, 0x02);
+		mdelay(4000);
+	}
 	return NOTIFY_DONE;
 }
 
