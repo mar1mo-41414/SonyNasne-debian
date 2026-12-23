@@ -375,7 +375,7 @@ static int recv_pt(unsigned long tmo, unsigned char **p, unsigned long *sz) {
 #define MAX_SEC 32
 #define MAX_AUDIO 4
 static unsigned char sec_buf[MAX_SEC][1100]; static unsigned long sec_have[MAX_SEC]; static unsigned long sec_pid[MAX_SEC], sec_nsec;
-struct svc { unsigned long pn, pmt, pcr, ecm, vpid, vst; unsigned long apid[MAX_AUDIO], ast[MAX_AUDIO]; int num_audio; int ok, seg1; };      /* seg1: ワンセグ(PMTのPIDが0x1FC8)。SECUREDTSを開くとファームが固まるため扱わない */
+struct svc { unsigned long pn, pmt, pcr, ecm, vpid, vst; unsigned long apid[MAX_AUDIO], ast[MAX_AUDIO]; int num_audio; int ok, seg1; unsigned long es[16]; int nes; };      /* seg1: ワンセグ(PMTのPIDが0x1FC8〜0x1FCF)。スクランブルされておらず ECM も無い。SECUREDTS を開くと RECV が rv=0x2f で失敗する(旧ドライバでは固まった)ため、復号ストリームを使わず PSI ストリームから直接出す。es: PMT の全 ES の PID */
 static struct svc svcs[MAX_SEC]; static int nsvc;
 
 static void feed(const unsigned char *q) {
@@ -427,11 +427,12 @@ static int discover(unsigned long want_sid, unsigned long tmo_ms) {
                 if (svcs[i].ok) continue;
                 if (!sec_complete(i + 1)) { all = 0; continue; }
                 s = sec_buf[i + 1]; ln = (((s[1] & 0xf) << 8) | s[2]) + 3;
-                svcs[i].pcr = ((s[8] & 0x1f) << 8) | s[9]; pil = ((s[10] & 0xf) << 8) | s[11]; svcs[i].ecm = 0; svcs[i].vpid = 0;
+                svcs[i].pcr = ((s[8] & 0x1f) << 8) | s[9]; pil = ((s[10] & 0xf) << 8) | s[11]; svcs[i].ecm = 0; svcs[i].vpid = 0; svcs[i].nes = 0;
                 svcs[i].num_audio = 0;
                 for (e = 12; e + 2 <= 12 + pil; e += 2 + s[e + 1]) if (s[e] == 9 && ((s[e + 2] << 8) | s[e + 3]) == 5) svcs[i].ecm = ((s[e + 4] & 0x1f) << 8) | s[e + 5];
                 for (e = 12 + pil; e + 5 <= ln - 4; e += 5 + (((s[e + 3] & 0xf) << 8) | s[e + 4])) {
                     unsigned long st = s[e], ep = ((s[e + 1] & 0x1f) << 8) | s[e + 2];
+                    if (svcs[i].nes < 16) svcs[i].es[svcs[i].nes++] = ep;
                     if ((st == 0x02 || st == 0x1b) && !svcs[i].vpid) { svcs[i].vpid = ep; svcs[i].vst = st; }
                     if ((st == 0x0f || st == 0x11) && svcs[i].num_audio < MAX_AUDIO) {
                         svcs[i].apid[svcs[i].num_audio] = ep;
@@ -440,16 +441,16 @@ static int discover(unsigned long want_sid, unsigned long tmo_ms) {
                     }
                 }
                 svcs[i].ok = 1;
-                if (want_sid && svcs[i].pn == want_sid && svcs[i].vpid && svcs[i].num_audio && !svcs[i].seg1) return (int)i;
+                if (want_sid && svcs[i].pn == want_sid && svcs[i].vpid && svcs[i].num_audio) return (int)i;
             }
             if (all) {
-                for (i = 0; i < (unsigned long)nsvc; i++) if (svcs[i].vpid && svcs[i].num_audio && !svcs[i].seg1 && (!want_sid || svcs[i].pn == want_sid)) return (int)i;
+                for (i = 0; i < (unsigned long)nsvc; i++) if (svcs[i].vpid && svcs[i].num_audio && (want_sid ? svcs[i].pn == want_sid : !svcs[i].seg1)) return (int)i;
                 return -1;
             }
         }
     }
     /* 時間切れ: 取れた範囲で選ぶ */
-    for (i = 0; i < (unsigned long)nsvc; i++) if (svcs[i].ok && svcs[i].vpid && svcs[i].num_audio && !svcs[i].seg1 && (!want_sid || svcs[i].pn == want_sid)) return (int)i;
+    for (i = 0; i < (unsigned long)nsvc; i++) if (svcs[i].ok && svcs[i].vpid && svcs[i].num_audio && (want_sid ? svcs[i].pn == want_sid : !svcs[i].seg1)) return (int)i;
     return -1;
 }
 
@@ -1130,6 +1131,43 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
             err(" audio["); errhex(a); err("] 0x"); errhex(s->apid[a]);
         }
         err(" pcr 0x"); errhex(s->pcr); err(" ecm 0x"); errhex(s->ecm); err("\n");
+    }
+    if (s->seg1) {     /* ワンセグ: スクランブルなし・ECM なし。B-CAS も復号ストリームも使わず、PSI ストリーム(混合 TS 全体)から必要な PID だけを出す */
+        unsigned char pat[188]; unsigned long crc, last_pat = 0, nt = 0, tsid = 0, cc = 0, k, j;
+        if (sec_complete(0)) tsid = (sec_buf[0][3] << 8) | sec_buf[0][4];
+        if (http) send_headers(ofd);
+        t_start = now_ms();
+        lgx("1seg clear streaming begin sid", s->pn);
+        while (!stop_flag) {
+            unsigned char *p; unsigned long psz;
+            if (dur_ms && now_ms() - t_start >= dur_ms) break;
+            if (!last_pat || now_ms() - last_pat >= 100) {      /* 単一サービスの PAT(program 0 → NIT 0x0010、サービス → PMT)を自前で作って 100ms ごとに出す */
+                for (j = 0; j < 188; j++) pat[j] = 0xff;
+                pat[0] = 0x47; pat[1] = 0x40; pat[2] = 0x00; pat[3] = 0x10 | (cc++ & 0xf); pat[4] = 0x00;
+                pat[5] = 0x00; pat[6] = 0xb0; pat[7] = 0x11; pat[8] = tsid >> 8; pat[9] = tsid & 0xff; pat[10] = 0xc1; pat[11] = 0; pat[12] = 0;
+                pat[13] = 0; pat[14] = 0; pat[15] = 0xe0; pat[16] = 0x10;
+                pat[17] = s->pn >> 8; pat[18] = s->pn & 0xff; pat[19] = 0xe0 | ((s->pmt >> 8) & 0x1f); pat[20] = s->pmt & 0xff;
+                crc = crc32_mpeg(pat + 5, 16);
+                pat[21] = (crc >> 24) & 0xff; pat[22] = (crc >> 16) & 0xff; pat[23] = (crc >> 8) & 0xff; pat[24] = crc & 0xff;
+                put_pkt(pat); last_pat = now_ms();
+            }
+            if (recv_pt(200, &p, &psz)) {
+                nt = 0;
+                for (k = 0; k + 188 <= psz; k += 188) {
+                    unsigned long pid2 = ((p[k + 1] & 0x1f) << 8) | p[k + 2]; int want = 0, e;
+                    if (p[k] != 0x47) continue;
+                    if (pid2 == s->pmt || pid2 == s->pcr || is_si_pid(pid2)) want = 1;
+                    for (e = 0; e < s->nes && !want; e++) if (pid2 == s->es[e]) want = 1;
+                    if (want) put_pkt(p + k);
+                }
+            } else if (++nt > 100) { err("出力が止まった\n"); break; }
+            if (olen) flush_out();
+        }
+        if (olen) flush_out();
+        session_want_sid = 0;
+        close_streams_session();
+        release_tuner();
+        return 0;
     }
     lgx("open_streams begin", 0);
     if (open_streams(s, is_sat) < 0) {

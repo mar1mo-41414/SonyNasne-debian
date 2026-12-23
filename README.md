@@ -66,7 +66,7 @@ SIE(旧SCE)製ネットワークレコーダー **nasne**(CECH-ZNR2J・ZNR1J、C
 | ✅ できる | 【固定】 約5.5分ごとの自動リセット(基板上MCUのウォッチドッグ)の停止 |
 | ✅ できる | 【固定】 復調IC・RFチューナーICのI2C通信、地デジの選局(ロック・C/N取得) |
 | ✅ できる | 【CFW共通】 **地デジの受信**: B-CASで復号した**元画質(MPEG-2 HD)のTS**を `recpt1` 互換コマンド / HTTP で取り出す(番組表用のSIも含む)。[docs/11](docs/11_tv_streaming.md) |
-| ✅ できる | 【CFW共通】 **VLCでプレイリスト再生**(`http://<nasne>:8301/playlist.m3u8`。局名つき)。ワンセグは扱わない |
+| ✅ できる | 【CFW共通】 **VLCでプレイリスト再生**(`http://<nasne>:8301/playlist.m3u8`。局名つき)。ワンセグは `?sid=<sid>` 指定で取得可(プレイリストには出さない) |
 | ✅ できる | 【CFW共通】 **Mirakurunのチューナーとして使える**(チャンネルスキャン、番組表、ストリーム)。mpv/ffmpegでも再生確認済み |
 | ✅ できる | 【CFW共通】 **状態ページ**(既定で動く。HDDの温度・SMART、メモリ・ディスク、MCU、チューナー。`http://<nasne>:8302/`、JSON、Prometheus。[docs/18](docs/18_status_page.md))。Home Assistant 連携はオプション([contrib/homeassistant](contrib/homeassistant/README.md)) |
 | ✅ できる | 【CFW共通】 **EPGStationで予約録画**(Mirakurun経由。番組表・予約・録画を確認。約4日の連続運用で12本録画。[contrib/epgstation](contrib/epgstation/README.md)) |

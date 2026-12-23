@@ -74,7 +74,7 @@
 | したいこと | 手順書 | 前提・注意 |
 |---|---|---|
 | 地デジの受信と配信(`nasne-recpt1`)の使い方 | [docs/11](11_tv_streaming.md) | Debian が動いていることが前提([§1-C](#c-debian-12-配布版linux-612--debian-12開発版)かD)。HTTP/コマンド/プレイリスト |
-| VLC などで見る | [docs/11](11_tv_streaming.md)(`/playlist.m3u8`) | ワンセグは対象外 |
+| VLC などで見る | [docs/11](11_tv_streaming.md)(`/playlist.m3u8`) | ワンセグはプレイリスト対象外(sid 指定で取得可) |
 | Mirakurun + EPGStation で予約録画 | [contrib/epgstation](../contrib/epgstation/README.md) | Docker。Mirakurun の `/app-config` と `/app-data` は**両方**永続化([docs/11](11_tv_streaming.md)) |
 | tvheadend で予約録画 | [contrib/tvheadend](../contrib/tvheadend/README.md) | IPTV(M3U)で登録 |
 | BS/CS を使う | [docs/11](11_tv_streaming.md)(`--scan-all`/`/scan?all`、`nasne_mirakurun_conf.py --sat`) | 受信できる環境の報告あり([docs/20](20_compatibility_and_reports.md))。既定は**チューナー 1 系統**。地デジ+BS/CS の同時受信は `--dual-tuner` で可能(報告者の環境で成立を確認済み。既知の問題あり。[docs/11](11_tv_streaming.md)) |

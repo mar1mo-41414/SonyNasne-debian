@@ -1,3 +1,18 @@
+nasne-recpt1 (1.4) nasne-bookworm; urgency=medium
+
+  * One-segment (1seg) services can now be streamed: request them with
+    /tuner/<ch>?sid=<1seg service id> (shown as "(1seg)" by --scan). They are
+    not scrambled and have no ECM, so no B-CAS and no decrypted stream is
+    used: a single-service PAT is generated and the PMT, ES, PCR and SI
+    packets are taken straight from the PSI (whole-multiplex) stream.
+    Output is H.264 320x180 15 fps + HE-AAC + ARIB caption (about 400 kbps).
+    Previously opening the secured stream for a 1seg service failed (RECV
+    rv=0x2f) and left the media engine stopped until a power cycle, which is
+    why 1seg services were excluded; they are still never chosen by default
+    (no sid, or the playlist).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Wed, 23 Dec 2026 15:00:00 +0900
+
 nasne-recpt1 (1.3) nasne-bookworm; urgency=medium
 
   * New option --bs-power (NASNE_RECPT1_BS_POWER=1 in /etc/default/nasne-recpt1):
