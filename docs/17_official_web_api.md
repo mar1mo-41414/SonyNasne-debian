@@ -17,6 +17,10 @@
 - **PIN は、本体の MAC アドレスの下位3バイト**です。`/status/networkIfInfoGet` の `macAddr`(例 `aa:bb:cc:11:22:33`)からコロンを除いて7文字目以降を取ります
   (APIが返す表記のまま、小文字。例では `112233`)。WebUIは、リモート(別ポート)アクセスのときにこの値を PIN にします。
 - トークンが違う、または無いと **HTTP 400**。存在しない API は 404。
+- **クライアント登録**: 公式アプリ(nasne HOME)でメディアサーバーの「クライアント登録」を**「手動」**にしていると、**未登録の機器からは GET も含めてすべて HTTP 403**(本文なし)になります(`softwareVersionGet` なども)。`nasne_push.py` も最初の問い合わせで止まります。登録済みの機器の nasne HOME で「自動」に戻すか、使う機器を登録してください。(Issue #37 の報告)
+- **ネットワーク・HDD の状態を示すコード**(WebUI の `app.js` が出す文言から): 520 = ネットワーク初期化中、521 = 初期化中、522 = 内蔵 HDD の初期化中、523 = アップデート中、524 = チャンネルスキャン中、535 = コピーまたはムーブ中。(Issue #39 の報告)
+
+> ⚠ **`GET /config/completelyInitialize` は呼ばないでください(未試験)。** `webapi` の API 表に GET として載っていて、ハンドラは `boxMngApiFullInitialize`(本体の全初期化)を呼んでいるように見えます(静的解析のみ。呼ぶ前の条件確認があるかは未確認)。WebUI の `app.js` は使っていません。名前のとおりなら、GET だけで初期化が走ります。`/config/` の下を手当たり次第に GET で試すのは避けてください。(Issue #39 の報告)
 
 ```bash
 python3 scripts/nasne_api.py <nasneのIP> get  /status/HDDListGet
@@ -37,6 +41,22 @@ WebUIの「nasneを探す」(複数台の中から本体を見つける機能)�
 **`internalHDDInitialize`**(内蔵HDDの初期化。本文 `internalHDDInitialize=0`)、`initializeProgressGet`(両方の進捗)など。
 `status/` に `HDDListGet`、`HDDInfoGet`、`boxNameGet`、`softwareVersionGet`、`networkIfInfoGet`、`channelListGet`、`BCASInfoGet`、`isFinishSetup`、
 `recorded/` に `recordedContentCountGet`、`recordedContentMaxCountGet`(録画の上限 3000)など。
+
+### 追加で分かった API(Issue #39 の報告。公式 v2.60 の実機で 200 を確認したもの)
+
+| API | 返るもの |
+|---|---|
+| `/status/boxStatusListGet` | 電源・選局・B-CAS・外付け HDD の状態、`tvTimerInfoStatus`(`nowId`・`nextId`)、チャンネル一覧の世代番号 |
+| `/status/boxStatusListGet2` | 選局・B-CAS の状態、チャンネル一覧・録画一覧・局ロゴの世代番号 |
+| `/status/hardwareVersionGet` | `hardwareVersion` と `productName`(型番) |
+| `/status/recNgListGet` | 録画できなかった予約の一覧 |
+| `/status/HDDPowerSavingModeGet`・`areaInfoGet`・`currDateGet`・`TOTStatusGet`・`NASInfoGet`・`mobileBitrateInfoGet` | それぞれの設定・状態 |
+
+BS アンテナ給電は `/status/bsPowerSupplyGet` と `/config/bsPowerSupplySet`(docs/08)。
+
+**受信状態**(Start からの一連の流れは未試験): `POST /status/channelPhysicalInfoGetStart` → `GET /status/channelPhysicalInfoGet` → `POST /status/channelPhysicalInfoGetStop` の順で、`antennaLevel`・`BER`・`strength` が返る作りです。引数は `broadcastingType` と、`freqChannelNo` または `tp`。Start を呼ばずに Get だけ呼ぶと 400。Start はチューナーを使うので、録画や視聴の無いときに試し、終わったら Stop を呼んでください。
+
+`webapi` には `/test/…` の API 表もありますが、`sysInfoGetFtest()` が 1(工場検査用のモード)のときだけ、通常の表と入れ替わって有効になるようです(静的解析のみ)。
 
 ## 内蔵HDDの初期化 API の動作(実機で確認)
 
