@@ -1,0 +1,118 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: mirakc
+Source: https://github.com/mirakc/mirakc
+Comment:
+ This package ships two programs built from upstream sources:
+ .
+  * mirakc 3.4.97 (https://github.com/mirakc/mirakc), MIT or Apache-2.0,
+    with the Rust crates it depends on (their licenses are listed in
+    /usr/share/doc/nasne-mirakc/licenses/rust-crates.txt).
+  * mirakc-arib 0.24.5 (https://github.com/mirakc/mirakc-arib). Its own code
+    is MIT or Apache-2.0 at this version, but the program statically links
+    LibISDB (GPL-2+) and aribb24 (LGPL-3), so the mirakc-arib binary as a
+    whole is distributed under the GPL (version 2 or later; together with the
+    LGPL-3 part, the terms of the GPL version 3 apply to the combination).
+    The complete corresponding source is the source package of this package
+    (apt source nasne-mirakc).
+ .
+ The license texts that Debian does not ship in /usr/share/common-licenses
+ are in /usr/share/doc/nasne-mirakc/licenses/.
+
+Files: mirakc/*
+Copyright: 2019-2026 Contributors of mirakc
+License: MIT or Apache-2.0
+
+Files: mirakc-arib/*
+Copyright: Contributors of mirakc-arib
+License: MIT or Apache-2.0
+
+Files: mirakc-arib/vendor/libisdb/*
+Copyright: 2017-2020 DBCTRADO
+License: GPL-2+
+
+Files: mirakc-arib/vendor/aribb24/*
+Copyright: aribb24 contributors
+License: LGPL-3
+
+Files: mirakc-arib/vendor/tsduck-arib/*
+Copyright: 2005-2020 Thierry Lelegard
+License: BSD-2-clause
+
+Files: mirakc-arib/vendor/fmt/* mirakc-arib/vendor/spdlog/* mirakc-arib/vendor/cppcodec/* mirakc-arib/vendor/docopt/*
+Copyright: fmt, spdlog, cppcodec and docopt.cpp contributors
+License: MIT
+Comment: docopt.cpp is MIT or Boost-1.0 (LICENSE-MIT, LICENSE-Boost-1.0).
+
+Files: mirakc-arib/vendor/rapidjson/*
+Copyright: 2015 THL A29 Limited, a Tencent company, and Milo Yip
+License: MIT
+Comment: RapidJSON (license.txt), header-only. The only part of RapidJSON under the
+ JSON License (the "good, not evil" clause), bin/jsonchecker/ (test data), is
+ removed from the source package by build.sh, as license.txt itself suggests.
+ Its msinttypes (BSD) is for old MSVC and is not used.
+
+Files: mirakc-arib/vendor/googletest/* mirakc-arib/vendor/google-benchmark/*
+Copyright: Google Inc.
+License: BSD-3-clause or Apache-2.0
+Comment: Test and benchmark code only. Not built into the shipped programs.
+
+Files: debian/*
+Copyright: 2026 Nasnebian Project
+License: MIT
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a
+ copy of this software and associated documentation files (the
+ "Software"), to deal in the Software without restriction, including
+ without limitation the rights to use, copy, modify, merge, publish,
+ distribute, sublicense, and/or sell copies of the Software, and to
+ permit persons to whom the Software is furnished to do so, subject to
+ the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included
+ in all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+ OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+License: Apache-2.0
+ On Debian systems, the full text of the Apache License, Version 2.0 can be
+ found in /usr/share/common-licenses/Apache-2.0.
+
+License: GPL-2+
+ On Debian systems, the full text of the GNU General Public License,
+ version 2 can be found in /usr/share/common-licenses/GPL-2.
+
+License: LGPL-3
+ On Debian systems, the full text of the GNU Lesser General Public License,
+ version 3 can be found in /usr/share/common-licenses/LGPL-3.
+
+License: BSD-2-clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ .
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+ 2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ POSSIBILITY OF SUCH DAMAGE.
+
+License: BSD-3-clause
+ The full text is in /usr/share/doc/nasne-mirakc/licenses/vendor/googletest/LICENSE.

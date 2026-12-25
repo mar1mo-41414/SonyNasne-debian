@@ -70,7 +70,7 @@
 │   ├── 27_apt_repository.md             apt リポジトリの方針と、community の登録条件
 │   ├── 28_debian12_distribution.md      Debian 12 配布版(debian.dlm)の仕組みと運用
 │   └── release/                         配布版の手順書(USER_GUIDE)、ライセンス表記、GPL ソースの入手方法
-├── packaging/                           apt 用パッケージ(nasne-system / nasne-xcode4drv / nasne-recpt1 / nasne-tools / nasne-kernel)
+├── packaging/                           apt 用パッケージ(nasne-system / nasne-xcode4drv / nasne-recpt1 / nasne-tools / nasne-kernel / nasne-mirakc)
 ├── newkernel/                           Linux 6.12 のビルド一式
 │   ├── build.sh                         ビルド(overlay と patches を当てる)
 │   ├── overlay/ patches/                SoC 固有のドライバ・defconfig・パッチ(GMAC, USB, MCU, LED 等)

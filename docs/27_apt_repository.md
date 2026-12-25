@@ -14,7 +14,7 @@ Debian 12 変換後の nasne には、`main` が最初から設定されてい�
 
 | コンポーネント | 中身 | 保証 |
 |---|---|---|
-| `main` | このプロジェクト自身が作り、実機で確認しているパッケージ(`nasne-system`、`nasne-xcode4drv`、`nasne-recpt1`、`nasne-tools`、`nasne-kernel`、`nasnebian-keyring`) | プロジェクトが作り、確認したもの |
+| `main` | このプロジェクト自身が作り、実機で確認しているパッケージ(`nasne-system`、`nasne-xcode4drv`、`nasne-recpt1`、`nasne-tools`、`nasne-kernel`、`nasne-mirakc`、`nasnebian-keyring`) | プロジェクトが作り、確認したもの |
 | `community` | **Linux 6.12 + Debian 12 の nasne の上で動かす、外部の方が作ったアプリ**のパッケージ | **配布の仲介のみ。動作の保証・サポートはありません** |
 
 `community` は、最初は空です(外部のアプリが登録されたら、ここに載ります)。**自動では有効になりません。**
@@ -28,6 +28,16 @@ deb [signed-by=/usr/share/keyrings/nasnebian-archive-keyring.gpg] https://apt.ma
 
 > **注意**: リポジトリの署名は、「このリポジトリから配られた」ことを示すだけで、`community` のパッケージの**内容の安全性を保証するものではありません**。
 > 常駐するサービスは、nasne のメモリ・CPU(単一コア)・HDD を使います。入れる前に、パッケージの README と、作者のリポジトリを確認してください。
+
+## ソースパッケージ(GPL のソースの入手)
+
+GPL のプログラムを含むパッケージ(今は `nasne-mirakc`)は、ソースパッケージも同じリポジトリで配っています。`/etc/apt/sources.list.d/nasnebian.list` に次の 1 行を足して `apt update` し、`apt-get source nasne-mirakc` で取れます。
+
+```
+deb-src [signed-by=/usr/share/keyrings/nasnebian-archive-keyring.gpg] https://apt.markun.f5.si nasne-bookworm main
+```
+
+ファイルを直接取るときは、`https://apt.markun.f5.si/pool/main/n/nasne-mirakc/` の `.dsc` と、それが指す `.orig.tar.xz`・`.debian.tar.xz` です。
 
 ## community に載せたい方へ(登録の条件)
 

@@ -1,0 +1,26 @@
+Source: nasne-mirakc
+Section: video
+Priority: optional
+Maintainer: Nasnebian Project <markun@apt.markun.f5.si>
+Build-Depends: debhelper-compat (= 13), gcc-mipsel-linux-gnu, g++-mipsel-linux-gnu, cmake, ninja-build, python3, git, ca-certificates
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: nasne-mirakc
+Architecture: mipsel
+Depends: nasne-recpt1 (>= 1.6), python3, libc6 (>= 2.36), libgcc-s1, ${misc:Depends}
+Description: mirakc (Mirakurun-compatible PVR backend) for nasne
+ mirakc is a Mirakurun-compatible TV tuner server and PVR backend written
+ in Rust. It manages the tuner, serves MPEG-TS streams and the EPG, and can
+ record programs on its own. This package is mirakc 3.4.x together with
+ mirakc-arib (the ARIB helper tools), cross-built for the nasne (mipsel,
+ Debian 12), with nasne-recpt1 as its tuner.
+ .
+ The service is not enabled by default. After installing:
+ .
+   sudo nasne-mirakc-config    # scan channels, write /etc/mirakc/config.yml
+   sudo systemctl enable --now nasne-mirakc
+ .
+ The API is served on port 40772 (Mirakurun-compatible, with /api/docs).
+ mirakc-arib is licensed under GPL-2.0; the corresponding source is in the
+ source package (apt source nasne-mirakc).

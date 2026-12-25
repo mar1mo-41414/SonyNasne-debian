@@ -50,6 +50,24 @@ GPL などのソースは、Debian のソースパッケージとして Debian �
 - **coax / coaxd**(USB チューナー群のホスト。<https://github.com/mar1mo-41414/coax> の改変フォーク、元は Till0196/coax):
   `cmd/coax` と `cmd/fwextract` は Apache-2.0 OR GPL-2.0-or-later。**`cmd/coaxd` は GPL-2.0-only の成果物を含むため、ビルドしたバイナリ全体が GPL-2.0-only です**(px4_drv など、各ファイルの SPDX と `NOTICE` を参照)。同梱する場合は `LICENSE-APACHE`・`COPYING`・`NOTICE` を一緒に配布してください。
 
+## 9. mirakc と mirakc-arib(apt のパッケージ `nasne-mirakc`)
+
+配布イメージには入っておらず、apt のリポジトリから入れるパッケージです(mipsel 向けにクロスビルド)。
+
+| 部品 | ライセンス | 出典 |
+|---|---|---|
+| mirakc 3.4.97 | MIT OR Apache-2.0(依存クレートの一覧は、パッケージ内の `/usr/share/doc/nasne-mirakc/licenses/rust-crates.txt.gz`) | <https://github.com/mirakc/mirakc> |
+| mirakc-arib 0.24.5 | 自身は MIT OR Apache-2.0。ただし下の GPL のライブラリを静的に含むので、**バイナリ全体は GPL(LibISDB が GPL-2.0-or-later)** | <https://github.com/mirakc/mirakc-arib> |
+| └ LibISDB(同梱) | GPL-2.0-or-later(Copyright 2017-2020 DBCTRADO) | mirakc-arib の `vendor/libisdb` |
+| └ aribb24(同梱) | LGPL-3.0 | 同 `vendor/aribb24` |
+| └ tsduck-arib(同梱) | BSD-2-Clause | 同 `vendor/tsduck-arib` |
+| └ fmt / spdlog / cppcodec / docopt.cpp / RapidJSON(同梱) | MIT(docopt.cpp は MIT または Boost) | 同 `vendor/` 以下 |
+
+- 各ライセンス全文は、パッケージ内の `/usr/share/doc/nasne-mirakc/licenses/` と `copyright` にあります。
+- RapidJSON のうち、JSON ライセンスの対象の `bin/jsonchecker/`(試験データ。ビルドに使わない)は、ソースパッケージから除いています。
+- 対応するソースは、apt のソースパッケージ(`apt-get source nasne-mirakc`。`deb-src` の足し方は `docs/27_apt_repository.md`)と、このリポジトリの `packaging/nasne-mirakc/`(`debian/` とビルド手順)で入手できます([GPL_SOURCE_OFFER](GPL_SOURCE_OFFER.md))。
+- このプロジェクトによる変更: mipsel 向けのビルドのための差し替え(`tower-http` の `AtomicU64` → `AtomicU32`)と、パッケージ化(`debian/`)、設定を作るスクリプト `nasne-mirakc-config`。mirakc 本体のソースコードは変更していません。
+
 ## 配布物に含まれない(同梱しない)もの
 
 - 公式ファームウェア(`.dlm`、SPI ダンプ、公式 rootfs)

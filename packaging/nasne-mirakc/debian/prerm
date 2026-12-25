@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+# 削除(remove)のときだけ止める。アップグレードでは止めない(録画中のサービスを黙って止めないため)。
+# dh_installsystemd は --no-start のとき、削除時に止める処理も作らないので、ここで書く。
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	if [ -x /usr/bin/deb-systemd-invoke ]; then
+		deb-systemd-invoke stop nasne-mirakc.service >/dev/null || true
+	else
+		systemctl stop nasne-mirakc.service >/dev/null 2>&1 || true
+	fi
+fi
+#DEBHELPER#
+exit 0

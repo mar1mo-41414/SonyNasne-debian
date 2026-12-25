@@ -1,0 +1,21 @@
+[Unit]
+Description=mirakc (Mirakurun-compatible PVR backend) on nasne
+Documentation=file:///usr/share/doc/nasne-mirakc/README.Debian
+After=network.target nasne-recpt1-server.service
+Wants=nasne-recpt1-server.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/nasne-mirakc
+Environment=MIRAKC_CONFIG=/etc/mirakc/config.yml
+WorkingDirectory=/var/lib/mirakc
+# 設定が無ければ作る(チャンネルのスキャンに約80秒かかる)
+ExecStartPre=/usr/sbin/nasne-mirakc-config --if-missing
+ExecStart=/usr/bin/mirakc
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=600
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

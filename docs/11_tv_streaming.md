@@ -221,6 +221,37 @@ vlc http://<nasne>:8301/playlist.m3u8
 
 IPTV 自動ネットワークに `playlist.m3u8` を登録すると、20サービスを検出でき、手動のDVR予約で録画できました(約14.4Mbps)。手順・注意は [contrib/tvheadend](../contrib/tvheadend/README.md)(`--ulimit nofile`、`max_streams=1`、アイドルスキャンの停止など)。
 
+#### mirakc(nasne の中で動かす。動作確認済み)
+
+[mirakc](https://github.com/mirakc/mirakc) は、Rust 製の Mirakurun 互換サーバーです。チューナー管理・TS 配信・番組表(EPG)・**単体での予約録画**までを 1 つで持つので、
+**nasne の中だけで「番組表を見て予約録画する」ところまで完結します**(EPGStation・Mirakurun・Docker は要りません)。軽く、待機中の常駐メモリは約 22 MB、録画中でも mirakc 約 22 MB + mirakc-arib 約 5 MB です。
+
+apt のパッケージ `nasne-mirakc`(mirakc 3.4.97 + mirakc-arib 0.24.5)を使います([docs/27](27_apt_repository.md) のリポジトリ。`nasne-recpt1` 1.6 以降が自動で入ります)。
+
+```bash
+sudo apt install nasne-mirakc
+sudo nasne-mirakc-config                  # チャンネルをスキャンして(約 80 秒)、/etc/mirakc/config.yml を作る
+sudo systemctl enable --now nasne-mirakc  # 有効にして起動
+```
+
+- **入れただけでは動きません**(有効にも起動にもしません)。アップグレードしても、動いているサービスは止まりません(新しい版へ切り替えるときは、録画中でないときに `systemctl restart nasne-mirakc`)。
+- 設定を作らずに起動すると、起動の前処理が同じスキャンを行います(起動に約 80 秒かかります)。局が変わったら `sudo nasne-mirakc-config --force` で作り直します。`--all` で全サービス、`--stdout` で書かずに表示します。
+- 起動すると、サービス検出(約 35 秒)→ 時計同期(約 70 秒)→ 番組表の取得(**1 局あたり約 1 分**。9 局で約 8.5 分)が自動で走ります。**この間チューナーを使うので、視聴・録画と重なると待たされます**(チューナーは 1 系統です)。以後は定期的に再実行されます。
+- API は `http://<nasne>:40772/api/`(Mirakurun 互換。`/api/docs` に説明)。ライブ視聴は `http://<nasne>:40772/api/services/<サービスID>/stream`(応答まで約 2〜3 秒)。サービス ID は `/api/services` で引きます。
+- 予約録画:
+
+  ```bash
+  curl http://<nasne>:40772/api/programs                        # 番組の id を探す
+  curl -X POST http://<nasne>:40772/api/recording/schedules -H 'Content-Type: application/json' \
+    -d '{"programId": <番組の id>, "options": {"contentPath": "test/sample.m2ts"}}'
+  ```
+
+  録画ファイルは `/var/lib/mirakc/recording/<contentPath>` に作られます(nasne の HDD の上。空き容量に注意。約 15 Mbps で 1 時間に約 6.7 GB)。放送中の番組を指定すると、すぐ録画が始まります。止めるときは `DELETE /api/recording/recorders/<番組の id>`。
+- 確認した結果: 放送中の番組を 3 分以上録画して、TS の同期ずれ 0・連続性エラー 0・スクランブル 0、映像・音声・字幕とも正常(約 14.4 Mbps)。mirakc を `kill -9` しても、チューナーは詰まらずに次の視聴ができる(`nasne-recpt1` 1.6 の SIGKILL 耐性による。mirakc はチューナーのコマンドを SIGKILL で止める)。
+- `apt remove` でサービスが止まります。`apt purge` で設定(`/etc/mirakc`)と番組表のキャッシュを消しますが、**録画(`/var/lib/mirakc/recording`)は消しません**。
+- 未確認: **BS/CS**(この構成は地デジだけで確認)、録画が時間的に重なる場合(チューナーが 1 系統なので、重なった分は録画できません)、数日の連続運転。
+- ライセンス: mirakc は MIT または Apache-2.0。**mirakc-arib は、同梱のライブラリ(LibISDB: GPL-2.0-or-later など)を含めたバイナリ全体が GPL** で、対応するソースは apt のソースパッケージ(`apt-get source nasne-mirakc`。`deb-src` の足し方は [docs/27](27_apt_repository.md))と [packaging/nasne-mirakc](../packaging/nasne-mirakc/) で入手できます([GPL_SOURCE_OFFER](release/GPL_SOURCE_OFFER.md)・[THIRD_PARTY_NOTICES](release/THIRD_PARTY_NOTICES.md))。
+
 ## BS/CS のアンテナ給電(`--bs-power`、`nasne-recpt1` 1.3 以降)
 
 BS/CS のアンテナ(LNB)には、アンテナ側で電源が供給されている環境(集合住宅の壁面端子、ブースター給電など)が多い。nasne からの給電(F 端子に約 15 V)が必要なときだけ、次のとおり有効にする。

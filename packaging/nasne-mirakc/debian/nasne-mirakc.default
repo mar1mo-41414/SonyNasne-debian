@@ -1,0 +1,3 @@
+# nasne-mirakc の設定(systemd の EnvironmentFile として読まれる)
+# ログの量(mirakc は RUST_LOG を読む。info / debug など。例: mirakc=debug):
+RUST_LOG=info

@@ -1,0 +1,17 @@
+nasne-mirakc (3.4.97-1) nasne-bookworm; urgency=medium
+
+  * Initial package: mirakc 3.4.97 (stable) + mirakc-arib 0.24.5 (the pair
+    upstream builds its stable Docker images from), cross-built for mipsel
+    (nightly Rust with build-std; Tier 3).
+  * tower-http 0.7 uses AtomicU64, which 32-bit MIPS does not have: the build
+    swaps in a copy that uses AtomicU32 (debian/patch-tower-http.sh).
+  * nasne-mirakc-config scans the channels through the local nasne-recpt1
+    server and writes /etc/mirakc/config.yml. The tuner command is
+    nasne-recpt1 itself: nasne-recpt1 1.6 and later survive the SIGKILL that
+    mirakc uses to stop a tuner command, so no wrapper is needed.
+  * The service is not enabled or started on installation, and it is not
+    stopped on upgrade (a running recorder is not silently stopped; restart
+    it by hand when no recording is in progress). It is stopped on removal
+    (debian/prerm; dh_installsystemd does not do this with --no-start).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 25 Dec 2026 22:00:00 +0900

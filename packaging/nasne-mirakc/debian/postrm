@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+if [ "$1" = purge ]; then
+	# 設定と番組表のキャッシュだけ消す。録画(/var/lib/mirakc/recording)は消さない
+	rm -f /etc/mirakc/config.yml /etc/mirakc/config.yml.tmp
+	rmdir /etc/mirakc 2>/dev/null || true
+	rm -rf /var/lib/mirakc/epg
+	rmdir /var/lib/mirakc 2>/dev/null || true
+fi
+#DEBHELPER#
+exit 0

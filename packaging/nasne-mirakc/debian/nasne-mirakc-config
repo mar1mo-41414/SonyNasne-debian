@@ -1,0 +1,148 @@
+#!/usr/bin/python3
+"""nasne-mirakc-config — nasne-recpt1 のサービス一覧から、mirakc の設定 (config.yml) を作る。
+
+  nasne-mirakc-config                 チャンネルをスキャンして(約80秒)、/etc/mirakc/config.yml を作る
+  nasne-mirakc-config --if-missing    config.yml が無いときだけ作る(サービスの起動前に呼ぶ)
+  nasne-mirakc-config --no-scan       スキャンせず、保存済みの一覧(services.tsv)から作る
+  nasne-mirakc-config --all           物理チャンネルごとの最初の 1 サービスだけでなく、全サービスを入れる
+  nasne-mirakc-config --stdout        ファイルへ書かず、標準出力へ出す
+
+nasne は一度に 1 サービスしか出せないので、mirakc の「チャンネル」は「物理チャンネル+サービス」ごとに作る。
+チャンネル名の `_<sid>` 以降は nasne-recpt1 が無視し、`--sid` でサービスを指定する(Mirakurun 連携と同じ手)。
+既定は、物理チャンネルごとに最初の 1 サービスだけ(番組表の取得で、チューナーを占有する時間を抑えるため)。
+
+スキャンは、ローカルの nasne-recpt1 のサーバー(既定 http://127.0.0.1:8301)の /scan を呼ぶ。
+nasne-recpt1 のサーバーが動いていないときは、先に `sudo service nasne-recpt1-server start`。
+"""
+import argparse
+import os
+import re
+import sys
+import urllib.request
+
+TSV = "/var/lib/nasne-recpt1/services.tsv"
+DEFAULT_OUT = "/etc/mirakc/config.yml"
+RECPT1 = "/usr/local/sbin/nasne-recpt1"
+STRINGS = "/usr/share/nasne-mirakc/strings.yml"
+BASEDIR = "/var/lib/mirakc"
+
+
+def recpt1_port():
+    """/etc/default/nasne-recpt1 の NASNE_RECPT1_PORT(無ければ 8301)。"""
+    try:
+        with open("/etc/default/nasne-recpt1", encoding="utf-8") as f:
+            for ln in f:
+                m = re.match(r"\s*NASNE_RECPT1_PORT=['\"]?(\d+)", ln)
+                if m:
+                    return int(m.group(1))
+    except OSError:
+        pass
+    return 8301
+
+
+def scan(port):
+    url = f"http://127.0.0.1:{port}/scan"
+    print(f"チャンネルをスキャンします({url}、約80秒)...", file=sys.stderr)
+    try:
+        with urllib.request.urlopen(url, timeout=600) as r:
+            r.read()
+    except Exception as e:
+        sys.exit(f"スキャンできません: {e}\n"
+                 f"nasne-recpt1 のサーバーが動いているか確認してください(sudo service nasne-recpt1-server start)。")
+
+
+def load_services(path, all_services):
+    rows, seen = [], set()
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t", 2)
+            if len(p) < 3:
+                continue
+            try:
+                ch, sid = int(p[0]), int(p[1])
+            except ValueError:
+                continue
+            if not all_services and ch in seen:
+                continue
+            seen.add(ch)
+            rows.append((ch, sid, p[2]))
+    return rows
+
+
+def yaml_str(s):
+    """YAML の単一引用符つき文字列。"""
+    return "'" + s.replace("'", "''") + "'"
+
+
+def render(rows):
+    o = ["# nasne-mirakc-config が作った設定です(手で直してかまいません。作り直すときは nasne-mirakc-config --force)。",
+         "# 設定の項目は mirakc の docs/config.md を参照してください。",
+         "epg:",
+         f"  cache-dir: {BASEDIR}/epg",
+         "",
+         "server:",
+         "  addrs:",
+         "    - http: 0.0.0.0:40772",
+         "",
+         "channels:"]
+    for ch, sid, name in rows:
+        o += [f"  - name: {yaml_str(name)}",
+              "    type: GR",
+              f"    channel: '{ch}_{sid}'",
+              f"    extra-args: '--sid 0x{sid:04x}'",
+              f"    services: [{sid}]"]
+    o += ["",
+          "tuners:",
+          "  - name: nasne",
+          "    types: [GR]",
+          "    # nasne-recpt1 1.6 以降は、mirakc が使う SIGKILL で止められても、チューナーが詰まらない(ラッパーは要らない)。",
+          f"    command: {RECPT1} {{{{{{extra_args}}}}}} {{{{{{channel}}}}}} - -",
+          "    decoded: true",
+          "",
+          "recording:",
+          f"  basedir: {BASEDIR}/recording",
+          "",
+          "resource:",
+          f"  strings-yaml: {STRINGS}",
+          ""]
+    return "\n".join(o)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--output", default=DEFAULT_OUT, help=f"出力先(既定 {DEFAULT_OUT})")
+    ap.add_argument("--tsv", default=TSV, help=f"サービス一覧(既定 {TSV})")
+    ap.add_argument("--if-missing", action="store_true", help="出力先が無いときだけ作る")
+    ap.add_argument("--force", action="store_true", help="出力先が有っても作り直す(手で直した内容は消える)")
+    ap.add_argument("--no-scan", action="store_true", help="スキャンせず、保存済みの一覧から作る")
+    ap.add_argument("--all", action="store_true", help="全サービスを入れる(既定は物理チャンネルごとに 1 つ)")
+    ap.add_argument("--stdout", action="store_true", help="標準出力へ出す")
+    a = ap.parse_args()
+
+    if a.if_missing and os.path.exists(a.output):
+        return 0
+    if os.path.exists(a.output) and not (a.force or a.stdout):
+        sys.exit(f"{a.output} は既にあります。作り直すなら --force(手で直した内容は消えます)。")
+
+    if not a.no_scan:
+        scan(recpt1_port())
+    if not os.path.exists(a.tsv):
+        sys.exit(f"{a.tsv} がありません。スキャンが済んでいません(--no-scan を外してください)。")
+    rows = load_services(a.tsv, a.all)
+    if not rows:
+        sys.exit("サービスが 1 つも見つかりません。アンテナの接続と、地域のチャンネルを確認してください。")
+    text = render(rows)
+    if a.stdout:
+        sys.stdout.write(text)
+        return 0
+    os.makedirs(os.path.dirname(a.output), exist_ok=True)
+    tmp = a.output + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, a.output)
+    print(f"{a.output} を作りました({len(rows)} サービス)。", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

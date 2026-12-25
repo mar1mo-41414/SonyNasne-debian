@@ -1,0 +1,85 @@
+#!/usr/bin/make -f
+# ソースの構成(orig tarball): mirakc/(上流 mirakc)、mirakc-arib/(上流 mirakc-arib。vendor/ のライブラリ込み)。
+# mipsel は Rust の Tier 3 なので、nightly + build-std が要る。ビルドには、nightly の Rust(rust-src つき)、
+# mipsel のクロスコンパイラ、cmake、ninja が要る(Debian のパッケージだけでは揃わないので dpkg-buildpackage -d で
+# 依存の確認を飛ばす)。揃った環境は packaging/nasne-mirakc/Dockerfile で、build.sh がその中で動かす。
+export DH_VERBOSE ?= 0
+RUST_TARGET := mipsel-unknown-linux-gnu
+# ビルドに使う Rust のツールチェーン名(rustup)。再現のため、build.sh が日付つきの nightly を渡す
+RUST_TOOLCHAIN ?= nightly
+UPSTREAM_VERSION := $(shell dpkg-parsechangelog -S Version | sed 's/-[^-]*$$//')
+D := debian/nasne-mirakc
+
+export CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_GNU_LINKER := mipsel-linux-gnu-gcc
+export CC_mipsel_unknown_linux_gnu := mipsel-linux-gnu-gcc
+export CXX_mipsel_unknown_linux_gnu := mipsel-linux-gnu-g++
+export VERGEN_GIT_SHA := $(UPSTREAM_VERSION)
+export CARGO_TARGET_DIR := $(CURDIR)/build/cargo-target
+
+# dpkg-buildpackage が環境に出すコンパイラフラグ(-Wdate-time など)は、vendor の tsduck-arib(-Werror つき)を
+# 壊す。クロスビルドの vendor・Rust には渡さない。
+unexport CFLAGS CPPFLAGS CXXFLAGS LDFLAGS
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	# mirakc-arib の CMake は、vendor/ の各ライブラリが git のリポジトリであることを前提にする
+	# (版の取得 scripts/tag-or-hash と、spdlog・LibISDB の `git checkout -f && patch`)。
+	# ソース tarball には .git が無いので、ビルド前に、各 vendor を git の管理下に置く。
+	for d in mirakc-arib/vendor/*/; do \
+	  [ -e "$$d/.git" ] || (cd "$$d" && git init -q && git add -A \
+	    && git -c user.name=build -c user.email=build@localhost commit -q -m vendored); \
+	done
+	cmake -S mirakc-arib -B build/arib -G Ninja \
+	  -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/debian/mipsel.cmake -DCMAKE_BUILD_TYPE=Release
+
+override_dh_auto_build:
+	ninja -C build/arib vendor
+	ninja -C build/arib
+	cd mirakc && cargo +$(RUST_TOOLCHAIN) fetch
+	sh debian/patch-tower-http.sh $(CURDIR)/mirakc $(CURDIR)/build
+	cd mirakc && cargo +$(RUST_TOOLCHAIN) build --release --target $(RUST_TARGET) \
+	  -Z build-std=std,panic_abort -p mirakc
+	cd mirakc && cargo +$(RUST_TOOLCHAIN) metadata --format-version 1 --filter-platform $(RUST_TARGET) \
+	  > $(CURDIR)/build/cargo-metadata.json
+	python3 debian/rust-crate-licenses.py build/cargo-metadata.json > build/rust-crates.txt
+
+override_dh_auto_test:
+	:
+
+override_dh_auto_install:
+	install -D -m 0755 build/cargo-target/$(RUST_TARGET)/release/mirakc $(D)/usr/bin/mirakc
+	install -D -m 0755 build/arib/bin/mirakc-arib $(D)/usr/bin/mirakc-arib
+	install -D -m 0644 mirakc/resources/strings.yml $(D)/usr/share/nasne-mirakc/strings.yml
+	install -D -m 0755 debian/nasne-mirakc-config $(D)/usr/sbin/nasne-mirakc-config
+	install -D -m 0644 debian/nasne-mirakc.default $(D)/etc/default/nasne-mirakc
+	# ライセンス文書(Debian の common-licenses に無いもの、と一覧)
+	L=$(D)/usr/share/doc/nasne-mirakc/licenses; \
+	install -D -m 0644 mirakc/LICENSE-MIT $$L/mirakc/LICENSE-MIT; \
+	install -D -m 0644 mirakc/LICENSE-APACHE $$L/mirakc/LICENSE-APACHE; \
+	install -D -m 0644 mirakc-arib/LICENSE-MIT $$L/mirakc-arib/LICENSE-MIT; \
+	install -D -m 0644 mirakc-arib/LICENSE-APACHE $$L/mirakc-arib/LICENSE-APACHE; \
+	for f in libisdb/Documents/License.txt aribb24/COPYING tsduck-arib/LICENSE.txt fmt/LICENSE spdlog/LICENSE \
+	         cppcodec/LICENSE docopt/LICENSE-MIT docopt/LICENSE-Boost-1.0 rapidjson/license.txt googletest/LICENSE; do \
+	  install -D -m 0644 mirakc-arib/vendor/$$f $$L/vendor/$$f; \
+	done; \
+	install -D -m 0644 build/rust-crates.txt $$L/rust-crates.txt
+
+override_dh_installsystemd:
+	# 入れたときに有効にも起動もしない。アップグレードでも止めない(録画中・稼働中のサービスを黙って止めないため。
+	# 新しい版への切り替えは、録画中でないときに systemctl restart nasne-mirakc)
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade nasne-mirakc.service
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+override_dh_dwz:
+	:
+
+override_dh_shlibdeps:
+	:
+
+override_dh_clean:
+	rm -rf build
+	dh_clean

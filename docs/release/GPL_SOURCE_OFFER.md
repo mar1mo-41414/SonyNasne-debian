@@ -16,6 +16,15 @@
 
 ビルド手順は `scripts/release/build_dist.sh`(配布物一式のビルド)にまとめています。
 
+## apt のパッケージ `nasne-mirakc`(配布物のイメージには入っていません)
+
+| パッケージの中身 | 対応ソース・手順 |
+|---|---|
+| `mirakc-arib`(同梱の LibISDB が GPL-2.0-or-later なので、バイナリ全体が GPL) | apt のソースパッケージ(`apt-get source nasne-mirakc`。`deb-src` の足し方は `docs/27_apt_repository.md`。`nasne-mirakc_<版>.orig.tar.xz` に mirakc と mirakc-arib のソースが全部入っています)+ このリポジトリの `packaging/nasne-mirakc/`(`debian/` とビルド手順 `build.sh`) |
+| `mirakc` | 同上(MIT OR Apache-2.0) |
+
+ビルドは `packaging/nasne-mirakc/build.sh`(Docker があれば PC で動きます)。
+
 ## 書面での提供について
 
 上記のうち、公開されているソースを入手できない場合は、Release のページか Issue でご連絡ください。配布物の対応ソースを提供します(提供の費用は実費のみです)。

@@ -173,7 +173,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
 ├─ README.md
 ├─ docs/                      … 解析結果とやり方(上の表)
 ├─ newkernel/                 … Linux 6.12 用: オーバーレイ(プラットフォーム・ドライバ)、パッチ、ビルド、xcode4drv の移植、救援カーネル
-├─ packaging/                 … apt 用パッケージ(nasne-system / nasne-xcode4drv / nasne-recpt1 / nasne-tools / nasne-kernel)
+├─ packaging/                 … apt 用パッケージ(nasne-system / nasne-xcode4drv / nasne-recpt1 / nasne-tools / nasne-kernel / nasne-mirakc)
 └─ scripts/
    ├─ dlm_crypto.py           … .dlm のBlowfish変種(暗号・復号)
    ├─ build_dlm.py            … .dlm の構築(ヘッダ/CRC)

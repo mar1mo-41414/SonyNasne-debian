@@ -7,3 +7,5 @@ scripts/newkernel/pkg/build_debs.sh  ^scripts/userspace_tools     # 同上(開�
 scripts/mngfix_dlm.py                ^scripts/userspace_tools/    # 開発版と共通のコメント(公開版では scripts/tools/mngfix.c)
 packaging/nasne-recpt1/jis0208_utf16.inc  ^scripts/userspace_tools/  # 自動生成ファイルの先頭コメント(開発版と共通。公開版では scripts/tools/gen_jis_table.py)
 packaging/nasne-recpt1/debian/changelog  ^contrib/mirakc$  # apt に登録済みの 1.6 の変更履歴。当時の記述を変えない(開発側の contrib/mirakc は公開側に無い。後継は packaging/nasne-mirakc)
+packaging/nasne-mirakc/debian/nasne-mirakc-config ^docs/config\.md$ # mirakc 上流(mirakc/mirakc)の docs/config.md への案内
+packaging/nasne-mirakc/debian/rules ^scripts/tag-or-hash$ # mirakc-arib 上流のスクリプト(vendor の git 情報を要求する)

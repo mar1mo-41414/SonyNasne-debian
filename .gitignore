@@ -52,3 +52,8 @@ newkernel/xc4src/
 newkernel/xc4src_orig/
 newkernel/xc4build/
 scripts/installer/out/
+
+# packaging: ビルド成果物(.deb など)と、nasne-mirakc の build.sh の既定の作業ディレクトリ
+packaging/**/*.deb
+packaging/**/xcode4drv.ko
+packaging/nasne-mirakc/work/

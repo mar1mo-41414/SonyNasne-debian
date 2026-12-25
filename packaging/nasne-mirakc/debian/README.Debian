@@ -1,0 +1,45 @@
+nasne-mirakc
+============
+
+mirakc を、nasne の中で動かすためのパッケージです。nasne-recpt1 をチューナーにして、
+番組表(EPG)・ストリーム配信・単体での予約録画を、1 つのサービス(ポート 40772)で提供します。
+
+使い方
+------
+
+  sudo nasne-mirakc-config                # チャンネルをスキャンして(約80秒)、/etc/mirakc/config.yml を作る
+  sudo systemctl enable --now nasne-mirakc
+
+インストールしただけでは、サービスは有効になりません(チューナーを占有するため)。
+
+- 起動すると、サービス検出 → 時計合わせ → 番組表の取得が自動で走ります(局数によって数分〜10分。
+  この間、チューナーを占有します)。以後は 8:01・20:01 などに再実行されます。
+- 設定は /etc/mirakc/config.yml です。既定では、物理チャンネルごとに最初の 1 サービスだけを入れます
+  (番組表の取得に、1 局あたり約 1 分かかるため)。全サービスを入れるなら
+  `sudo nasne-mirakc-config --force --all`(手で直した設定は消えます)。
+- API は http://<nasne>:40772/api/docs 、Mirakurun 互換のエンドポイントは /api/ です。
+- 予約録画: POST /api/recording/schedules(番組の ID は GET /api/programs)。録画ファイルは
+  /var/lib/mirakc/recording/ の下に作られます。録画先を広いディスクにするなら、
+  /var/lib/mirakc/recording/videos を別のディスクへのリンクかマウントにしてください。
+- ログ: `journalctl -u nasne-mirakc`。量は /etc/default/nasne-mirakc の RUST_LOG で変えます。
+
+注意
+----
+
+- チューナーは 1 系統です。mirakc が番組表を取っている間や録画中は、nasne-recpt1 の HTTP(8301)や
+  ほかのソフト(EPGStation など)から、チューナーが使えません(使用中で待たされます)。
+- nasne-recpt1 は 1.6 以降が必要です。mirakc はチューナーのコマンドを SIGKILL で止めますが、
+  1.5 以前はそれで後始末ができず、チューナーが詰まって再起動でしか戻らなくなります。
+- この版の確認は地デジだけです(BS/CS は未確認)。複数の録画が時間的に重なる場合、チューナーが
+  1 系統なので、重なった分は録画できません。
+- アップグレードしても、動いているサービスは止まりません(古い版のまま動き続けます)。新しい版へ切り替えるには、
+  録画中でないときに `sudo systemctl restart nasne-mirakc` を実行してください。
+- パッケージを削除(`apt remove`)すると、動いているサービスは止まります。
+- 録画ファイルは、パッケージを削除しても(purge しても)消えません。設定(/etc/mirakc)と番組表のキャッシュは、purge で消えます。
+
+ソースとライセンス
+------------------
+
+mirakc は MIT または Apache-2.0、mirakc-arib は GPL-2.0 です(同梱のライブラリを含む一覧は
+/usr/share/doc/nasne-mirakc/ の copyright と licenses/ を参照)。mirakc-arib の対応ソースは、
+ソースパッケージ(`apt source nasne-mirakc`、deb-src 行が要ります)にあります。
