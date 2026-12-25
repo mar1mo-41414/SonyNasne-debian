@@ -13,12 +13,16 @@
  *   4. B-CASストリームを開いて活性化し、純正と同じ OPEN_SECUREDTS(映像パススルー=元のMPEG-2のまま、B-CASで復号)を開く。
  *   5. 復号済みTS(元画質)を出力。PSIストリームから PAT(元のもの。NITのPIDを含む)と NIT/SDT/EIT/TOT 等のSI(PID 0x10-0x14,0x23,0x24,0x26-0x28)を混ぜる(番組表用)。
  *   6. 終了時(秒数経過・シグナル・出力切断)に必ずストリームをCLOSEしてから終了する(開いたまま終わるとnasneが固まることがある)。
+ * SIGKILL への耐性(1.6〜): コマンドライン実行では、起動したプロセスは見張り役になり、実際の受信は子(作業役)が行う。見張り役が SIGKILL で
+ *   止められても、作業役は SIGTERM(prctl の PDEATHSIG)を受けて、自分でストリームを閉じて終わる(mirakc が SIGKILL でチューナーのコマンドを
+ *   止めても詰まらない)。それでも作業役まで殺されて残ったストリームは、ジャーナル(/tmp/nasne-recpt1-streams-*)を元に、次の起動が閉じる。
+ *   --no-supervise で、従来どおり 1 プロセスで動く(ジャーナルは残る)。詳しくは main_c の supervise と jn_sync / jn_recover の説明。
  * 排他: 既定は /tmp/nasne-recpt1.lock を flock(チューナーは1系統のみ。地デジも衛星も同じロック)。
  *   --bs-power: 衛星の初期化で、アンテナ(LNB)給電(約15V)を ON にする。既定は何もしない(CATV・ブースター・分配器には使わない)。OFF は書かない。
  *   --dual-tuner(試験的): 地デジ用 /tmp/nasne-recpt1-T.lock と衛星用 -S.lock に分け、地デジと衛星を同時に使えるようにする。
  *   このとき、使用中のセッションは従来のロック(/tmp/nasne-recpt1.lock)を共有ロック(LOCK_SH)で持つので、
  *   nasne-ledd・nasne-waked・/status が「どれかが使用中」を従来どおり排他ロックの失敗で検知できる。
- * 終了コード: 0=正常、1=エラー(ロック失敗/ストリームが開けない等)、2=使い方、3=チューナー使用中。
+ * 終了コード: 0=正常、1=エラー(ロック失敗/ストリームが開けない等)、2=使い方、3=チューナー使用中(コマンドライン実行では、CLI_BUSY_WAIT_MS まで待ってから)。
  *
  * ビルド: mipsel-linux-gcc -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -O2 -e __start -o nasne-recpt1 nasne_recpt1.c
  */
@@ -50,6 +54,8 @@
 #define SYS_unlink 4010
 #define SYS_poll   4188
 #define SYS_recv   4175
+#define SYS_prctl  4192
+#define SYS_getppid 4064
 
 static long sys6(long n, long a, long b, long c, long d, long e, long f) {
     register long v0 __asm__("$2") = n;
@@ -120,7 +126,8 @@ static void lgx(const char *m, unsigned long v) {
     { char b[12]; int i = 11; unsigned long t = now_ms() % 100000000UL; b[i] = 0; do { b[--i] = '0' + t % 10; t /= 10; } while (t); err("["); err(b + i); err("] "); }
     err(m); err(" "); errhex(v); err("\n");
 }
-static void on_sig(int s) { stop_flag = 1; if (s != SIGPIPE_) term_flag = 1; }
+static volatile int last_sig;		/* 最後に受けたシグナル(終了の理由をログに残すため) */
+static void on_sig(int s) { last_sig = s; stop_flag = 1; if (s != SIGPIPE_) term_flag = 1; }
 static void set_sig(int sig) {
     /* MIPS o32 の kernel sigaction: { unsigned long sa_flags; void *sa_handler; unsigned long sa_mask[4]; } */
     unsigned long sa[6];
@@ -332,6 +339,13 @@ static int fe_tune_s(unsigned long if_khz, unsigned long ts_id) {
     return 0;
 }
 /* ---- ファーム確認・ドライバ再読込 ---- */
+/* 異常終了で残ったストリームの後始末のジャーナル(本体は jn_sync / jn_recover。説明もそこ) */
+#define JN_MAGIC	0x4e4a4c31UL
+#define JN_L		"/tmp/nasne-recpt1-streams-L"
+#define JN_T		"/tmp/nasne-recpt1-streams-T"
+#define JN_S		"/tmp/nasne-recpt1-streams-S"
+static const char *jn_file;			/* いまロックを持っている系統のジャーナル(ロックを持っていなければ 0) */
+/* ---- ファーム確認・ドライバ再読込 ---- */
 static int fw_alive(void) {
     clr(tb, 0xb0 / 4 + 2);
     if (ioc(tb, 0xb0, 0x103, 2000) != 1) return 0;
@@ -340,6 +354,7 @@ static int fw_alive(void) {
 static void reload_driver(void) {
     long pid;
     err("nasne-recpt1: ドライバを再読込します\n");
+    sys3(SYS_unlink, (long)JN_L, 0, 0); sys3(SYS_unlink, (long)JN_T, 0, 0); sys3(SYS_unlink, (long)JN_S, 0, 0);		/* ドライバを入れ直すと、残っていたストリームも消える。古いハンドルを閉じに行かない */
     if (fd >= 0) sys3(SYS_close, fd, 0, 0);
     pid = sys3(SYS_fork, 0, 0, 0);
     if (pid == 0) {
@@ -510,6 +525,39 @@ static int sg_using, sg_regen_tried;			/* 担当: このセッションは共有
 static unsigned long sg_av_ms;
 static int other_band_busy(int is_sat);
 static int dual_mode;
+/* ---- 異常終了で残ったストリームの後始末(ジャーナル) ----
+ * SIGKILL・OOM キラーなどで死んだプロセスは、開いていたストリーム(PSI・復号・自分で開いた GENERIC)を閉じられず、ファーム側に残る。
+ * 残ると、次の PSI ストリームが開けず、全チャンネルが受信できなくなる(再起動でしか戻らない)。ハンドルは「開いたプロセスのユーザー空間の
+ * 対応」と組なので、後から別のプロセスが閉じるのは本来の使い方ではないが、検証はデバイス全体で行われ、閉じ自体は通る(設計書 §3.5)。
+ * そこで、ストリームを開く・閉じるたびに、いまのハンドルをジャーナルへ書く(系統のロックを持っている間だけ。1 系統につき 1 ファイル)。
+ * 次に同じロックを取ったプロセスは、ジャーナルの書き手がもう生きていなければ、ほかのストリームを開く前に、残りを閉じる(jn_recover)。
+ * 担当プロセスが保持し続ける GENERIC・親が持つ共有の GENERIC はジャーナルに入れない(それらは別の仕組みで扱う)。 */
+static void jn_sync(void) {			/* いま持っているハンドルをジャーナルへ。何も持っていなければジャーナルを消す */
+    unsigned long v[8]; long f; int own_g = !sg_using && !owner_keep_g && (h_g0 || h_g1);
+    if (!jn_file) return;
+    v[0] = JN_MAGIC; v[1] = (unsigned long)sys3(SYS_getpid, 0, 0, 0);
+    v[2] = h_pt0; v[3] = h_pt1; v[4] = h_sec0; v[5] = h_sec1; v[6] = own_g ? h_g0 : 0; v[7] = own_g ? h_g1 : 0;
+    if (!(v[2] || v[3] || v[4] || v[5] || v[6] || v[7])) { sys3(SYS_unlink, (long)jn_file, 0, 0); return; }
+    f = sys3(SYS_open, (long)jn_file, 0x301, 0644);		/* MIPS の O_WRONLY|O_CREAT|O_TRUNC */
+    if (f < 0) return;
+    sys3(SYS_write, f, (long)v, sizeof(v)); sys3(SYS_close, f, 0, 0);
+}
+static void jn_recover(void) {			/* ロックを取った直後(ドライバの fd を開いてファームを確かめたあと、ほかのストリームを開く前)に呼ぶ */
+    unsigned long v[8]; long f, n;
+    if (!jn_file) return;
+    f = sys3(SYS_open, (long)jn_file, 0, 0);
+    if (f < 0) return;
+    n = sys3(SYS_read, f, (long)v, sizeof(v)); sys3(SYS_close, f, 0, 0);
+    if (n != sizeof(v) || v[0] != JN_MAGIC) { sys3(SYS_unlink, (long)jn_file, 0, 0); return; }
+    if (v[1] == (unsigned long)sys3(SYS_getpid, 0, 0, 0) || sys3(SYS_kill, (long)v[1], 0, 0) >= 0) return;		/* 書き手は自分、または、まだ生きている */
+    err("nasne-recpt1: 前回の異常終了で残ったストリームを閉じます\n");
+    msleep(1000);		/* 殺された直後に次が始まると、閉じても受信が止まることがあった(実機。間隔なしの連続 SIGKILL で再現。1 秒空けると 8/8 回復)。終了処理が落ち着くのを待つ */
+    lgx("recover: stale sec", v[4]); lgx("recover: stale pt", v[2]); lgx("recover: stale generic", v[6]);
+    if (v[4] || v[5]) { clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = v[4]; tb[0xa8 / 4] = v[5]; ioc(tb, 0xb4, 0x11, 5000); }
+    if (v[2] || v[3]) { clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = v[2]; tb[0xa8 / 4] = v[3]; ioc(tb, 0xb4, 0x11, 5000); }
+    if (v[6] || v[7]) { clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = v[6]; tb[0xa8 / 4] = v[7]; tb[0xb0 / 4] = 0x400; ioc(tb, 0xb4, 0x2f, 5000); }
+    sys3(SYS_unlink, (long)jn_file, 0, 0);
+}
 static void sg_file_write(void) {
     unsigned long v[4]; long f;
     v[0] = sg_h0; v[1] = sg_h1; v[2] = (unsigned long)sys3(SYS_getpid, 0, 0, 0); v[3] = sg_no;
@@ -638,6 +686,7 @@ static int open_streams_inner(struct svc *s, int is_sat) {
         rv = ioc(ob_g, 0x208, 0x2e, 2000);
         if (rv != 1) { err("B-CASストリームを開けない rv="); errhex(rv); err("\n"); return -1; }
         h_g0 = ob_g[0xa4 / 4]; h_g1 = ob_g[0xa8 / 4];
+        jn_sync();
         if (owner_keep_g) { owner_has_g = 1; lgx("open_streams: GENERIC opened, owner keeps it", h_g0); }
     }
     clr(tb, 0x1d0 / 4 + 2);
@@ -699,9 +748,10 @@ activated: ;
         return -1;
     }
     h_sec0 = ob_sec[0xa4 / 4]; h_sec1 = ob_sec[0xa8 / 4];
+    jn_sync();
     return 0;
 }
-static void close_streams_ex(int keep_g) {
+static void close_streams_ex2(int keep_g) {
     bcas_unlock();
     lgx("close_streams: sec", h_sec0);
     clr(tb, 0xb4 / 4 + 2);
@@ -712,6 +762,7 @@ static void close_streams_ex(int keep_g) {
     if (sg_using) { h_g0 = h_g1 = 0; return; }		/* 共有の GENERIC は親のもの。閉じない */
     if (!keep_g && (h_g0 || h_g1)) { clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = h_g0; tb[0xa8 / 4] = h_g1; tb[0xb0 / 4] = 0x400; ioc(tb, 0xb4, 0x2f, 5000); h_g0 = h_g1 = 0; }
 }
+static void close_streams_ex(int keep_g) { close_streams_ex2(keep_g); jn_sync(); }
 static void close_streams(void) { close_streams_ex(0); }
 /* セッション内の後始末用: 担当が GENERIC を保持する場合は GENERIC を閉じず、SECUREDTS/PSI だけ閉じる */
 static void close_streams_session(void) { close_streams_ex(owner_keep_g ? 1 : 0); }
@@ -728,11 +779,14 @@ static int is_si_pid(unsigned long pid) {
 }
 static int out_fd = 1;
 static unsigned long olen;
+/* 出力先に書けなかった errno。相手が切っただけ(EPIPE=32 / ECONNRESET=104。mirakc などが受信を止めるときの普通の姿)は含めない。
+ * 以前は ENOSPC(出力先が満杯)でも静かに rc 0 で終わり、「取得量 0 バイトで成功」に見えた(/tmp は 64MB の tmpfs で、約 14 回の受信で埋まる)。 */
+static int out_fail;
 static int flush_out(void) {
     unsigned long done = 0;
     while (done < olen) {
         long r = sys3(4004, out_fd, (long)(outbuf + done), olen - done);
-        if (r <= 0) { stop_flag = 1; olen = 0; return -1; }
+        if (r <= 0) { if (r < 0 && r != -32 && r != -104 && !out_fail) out_fail = (int)-r; stop_flag = 1; olen = 0; return -1; }
         done += r;
     }
     olen = 0;
@@ -967,6 +1021,11 @@ static int parse_channel_str(const char *s, int *is_sat, unsigned long *val, uns
 }
 
 #define BUSY_WAIT_MS 10000
+/* コマンドライン実行(見張り役+作業役。main_c の supervise)のとき、チューナーが使用中なら、これだけ待ってから 3 を返す。
+ * 呼び出し側(mirakc など)が SIGKILL で前のプロセスを止めた直後は、作業役が SIGTERM を受けてストリームを閉じ終わるまでの
+ * 数百ミリ秒、ロックが残る。そこで次の起動がすぐ 3 で失敗しないように待つ。本当に別の受信が続いているときは、その分だけ失敗が遅れる */
+#define CLI_BUSY_WAIT_MS 5000
+static int cli_wait;			/* 1: コマンドライン実行。使用中のとき CLI_BUSY_WAIT_MS まで待つ */
 /* PSI ストリームを読みに行く間隔。xcode4drv 1.2 以降、timeout=1 の読み取りは「即戻る」ではなく約 28ms 待つ(Insert_Ioctl_Into_Timer_Queue の
  * 判定変更でキューに入るため)。メインループ 1 周ごとに読むと、そのたびに 28ms 止まり、1 周で取り込める量(上限 64KB)で
  * 約 16.5Mbps が頭打ちになる(Issue #36。BS の 17〜18Mbps で映像が乱れる)。SI は毎秒数 KB なので、250ms 間隔で足りる(8 槽リング) */
@@ -995,6 +1054,7 @@ static int acquire_tuner(int is_sat) {
             sys3(SYS_close, legacyfd, 0, 0); legacyfd = -1; sys3(SYS_close, lockfd, 0, 0); lockfd = -1; return 3;
         }
     }
+    jn_file = dual_mode ? (is_sat ? JN_S : JN_T) : JN_L;		/* ロックを持っている間だけ、この系統のジャーナルを使う */
 
     /* 前回のクローズ時刻からの経過時間を検証し、300ms 未満の連射時のみ差分だけ待機する動的クールダウン。
      * 通常視聴時は待機時間0msを保ちつつ、Mirakurun等のミリ秒単位の連続選局時にViXS SoC内部DMAや復調ICのセトリング時間を確保し、バスロック(D状態固まり)を確実に防止する。 */
@@ -1009,7 +1069,7 @@ static int acquire_tuner(int is_sat) {
         }
     }
     if (owner_keep_g && fd >= 0) {
-        if (fw_alive()) { if (is_sat) fe_init_s(); else fe_init(); return 0; }	/* 段階2: 担当が保持するドライバ fd を使い回す (GENERIC を開いた fd を閉じない。設計書 3.5) */
+        if (fw_alive()) { jn_recover(); if (is_sat) fe_init_s(); else fe_init(); return 0; }	/* 段階2: 担当が保持するドライバ fd を使い回す (GENERIC を開いた fd を閉じない。設計書 3.5) */
         lgx("acquire: owner fw not alive, drop kept GENERIC/fd", h_g0);	/* ファーム無応答: 保持中の GENERIC は使えないものとして追跡をやめ (残骸の可能性は設計書に記録)、通常経路へ */
         owner_has_g = 0; h_g0 = h_g1 = 0;
         sys3(SYS_close, fd, 0, 0); fd = -1;
@@ -1024,11 +1084,13 @@ static int acquire_tuner(int is_sat) {
         reload_driver();
     }
     if (fd < 0 || !fw_alive()) { err("ファームが動いていない\n"); return 1; }
+    jn_recover();		/* 前のプロセスが異常終了して残したストリームがあれば、ここで閉じる */
     if (is_sat) fe_init_s(); else fe_init();
     return 0;
 }
 static void release_tuner(void) {
     bcas_unlock();
+    jn_file = 0;
     if (fd >= 0 && !owner_keep_g) sys3(SYS_close, fd, 0, 0);	/* 段階2: 担当はドライバ fd を保持し続ける */
     if (!owner_keep_g) fd = -1;
     if (legacyfd >= 0) { sys3(SYS_close, legacyfd, 0, 0); legacyfd = -1; }
@@ -1080,7 +1142,7 @@ static void send_headers(int sock) {
 static int si_only;		/* HTTP の ?si=1: SI(PAT/NIT/SDT/EIT/TOT 等)だけを出す。B-CAS の ACTIVATE も復号ストリームも使わない(番組表の取得用。視聴中の別系統に影響しない) */
 static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsigned long want_sid, unsigned long dur_ms, int ofd, int http) {
     int rc, sel; struct svc *s; unsigned long t_start, nto = 0;
-    out_fd = ofd; olen = 0; stop_flag = 0; term_flag = 0; prev_pt = prev_sec = 0xff; h_pt0 = h_pt1 = h_sec0 = h_sec1 = 0; sg_using = sg_regen_tried = 0; sg_av_ms = 0;
+    out_fd = ofd; olen = 0; out_fail = 0; stop_flag = 0; term_flag = 0; prev_pt = prev_sec = 0xff; h_pt0 = h_pt1 = h_sec0 = h_sec1 = 0; sg_using = sg_regen_tried = 0; sg_av_ms = 0;
     if (!owner_keep_g) h_g0 = h_g1 = 0;		/* 段階2: 担当が保持する GENERIC のハンドルはセッションをまたいで消さない */
     session_want_sid = si_only ? 0 : want_sid;      /* si_only のときは、PSI ストリームの元の PAT も通す */
     lgx("session start freq", freq_val);
@@ -1088,7 +1150,7 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     rc = acquire_tuner(is_sat);
     /* HTTPでは、直前のセッションの終了処理中(ロックがまだ残っている)にすぐ次の要求が来ることがある(tvheadend・VLCのプレイリストの次送り等)。
      * すぐ503を返さず、最大 BUSY_WAIT_MS だけ待って再試行する(本当に使用中なら、そのあと503) */
-    if (rc == 3 && http) { unsigned long w; for (w = 0; w < BUSY_WAIT_MS && rc == 3; w += 100) { msleep(100); rc = acquire_tuner(is_sat); } }
+    if (rc == 3 && (http || cli_wait)) { unsigned long w, lim = http ? BUSY_WAIT_MS : CLI_BUSY_WAIT_MS; for (w = 0; w < lim && rc == 3; w += 100) { msleep(100); rc = acquire_tuner(is_sat); } }
     if (rc == 3) { err("チューナー使用中\n"); if (http) http_status(ofd, "HTTP/1.0 503 Service Unavailable", "tuner busy\n"); return 3; }
     if (rc) { if (http) http_status(ofd, "HTTP/1.0 500 Internal Server Error", "driver/firmware error\n"); release_tuner(); return 1; }
     lgx("tuner acquired", 0);
@@ -1100,7 +1162,7 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     clr(ob_pt, 0x484 / 4 + 2);
     ob_pt[0xac / 4] = 0x800000; ob_pt[0xbc / 4] = is_sat ? 1 : 0; ob_pt[0xc8 / 4] = 0xffff; ob_pt[0xd0 / 4] = 0x10000;
     if (ioc(ob_pt, 0x484, 0x2d, 2000) != 1) { err("PSIストリームを開けない\n"); if (http) http_status(ofd, "HTTP/1.0 500 Internal Server Error", "psi stream\n"); release_tuner(); return 1; }
-    h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4];
+    h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; jn_sync();
     lgx("psi stream opened", h_pt0);
     if (si_only) {      /* SI だけの配信(番組表の取得用)。discover も B-CAS も復号ストリームも使わない */
         unsigned long nt = 0;
@@ -1242,13 +1304,19 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     }
     if (olen) flush_out();
     lgx("loop end stop_flag", (unsigned long)stop_flag);
+    if (last_sig && last_sig != SIGPIPE_) { err("シグナルを受けて終了します: "); errhex((unsigned long)last_sig); err("\n"); }
+    if (out_fail && !http) {
+        err("出力先に書き込めません (errno ");
+        errhex((unsigned long)out_fail);
+        err(out_fail == 28 ? "、空き容量なし)\n" : ")\n");
+    }
     session_want_sid = 0;
     if (http && dual_mode && !owner_mode) sys3(SYS_close, ofd, 0, 0);       /* クライアントには、ここで配信の終了を伝える(以降の待機は、クライアントから見えない)。担当モードでは担当が閉じる */
     close_streams_session();		/* 段階4: 担当は GENERIC を保持し (実際の閉じは U3)、従来プロセスは自分の GENERIC をその場で閉じる (linger 撤去) */
     lgx("closed", 0);
     release_tuner();
     lgx("session end", 0);
-    return 0;
+    return (out_fail && !http) ? 1 : 0;
 }
 
 static void hexw(unsigned long v) { char b[9]; int i, started = 0, o = 0; for (i = 0; i < 8; i++) { int n = (v >> ((7 - i) * 4)) & 0xf; if (n || started || i == 7) { b[o++] = n < 10 ? '0' + n : 'a' + n - 10; started = 1; } } b[o] = 0; sys3(4004, out_fd, (long)b, o); }
@@ -1422,7 +1490,7 @@ static int scan(int ofd, int mode) {
             clr(ob_pt, 0x484 / 4 + 2);
             ob_pt[0xac / 4] = 0x800000; ob_pt[0xbc / 4] = 0; ob_pt[0xc8 / 4] = 0xffff; ob_pt[0xd0 / 4] = 0x10000;
             if (ioc(ob_pt, 0x484, 0x2d, 2000) != 1) continue;
-            h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; prev_pt = 0xff;
+            h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; jn_sync(); prev_pt = 0xff;
             discover(0, 4000);
             collect_sdt(2500);
             close_streams();
@@ -1468,7 +1536,7 @@ static int scan(int ofd, int mode) {
             clr(ob_pt, 0x484 / 4 + 2);
             ob_pt[0xac / 4] = 0x800000; ob_pt[0xbc / 4] = 1; ob_pt[0xc8 / 4] = 0xffff; ob_pt[0xd0 / 4] = 0x10000;
             if (ioc(ob_pt, 0x484, 0x2d, 2000) != 1) continue;
-            h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; prev_pt = 0xff;
+            h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; jn_sync(); prev_pt = 0xff;
             discover(0, 3500);
             collect_sdt(2000);
             close_streams();
@@ -1499,7 +1567,7 @@ static int scan(int ofd, int mode) {
             clr(ob_pt, 0x484 / 4 + 2);
             ob_pt[0xac / 4] = 0x800000; ob_pt[0xbc / 4] = 1; ob_pt[0xc8 / 4] = 0xffff; ob_pt[0xd0 / 4] = 0x10000;
             if (ioc(ob_pt, 0x484, 0x2d, 2000) != 1) continue;
-            h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; prev_pt = 0xff;
+            h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; jn_sync(); prev_pt = 0xff;
             discover(0, 3500);
             collect_sdt(2000);
             close_streams();
@@ -2076,8 +2144,53 @@ static int listen_port(unsigned long port) {
     return 0;
 }
 
+/* ---- SIGKILL 耐性(コマンドライン実行) ----
+ * SIGKILL では、プロセスは何も後始末できない。ところが、ドライバは fd を閉じるとき(Boxster_Release)ユーザー空間の対応を解放するだけで、
+ * ファーム側に開いたストリーム(PSI・復号・GENERIC)は閉じない(担当プロセス方式の設計時の静的解析による)。
+ * 残った分は、次の起動で「PSIストリームを開けない」(HTTP なら 500)になったり、ストリームは開けても何も流れてこなくなったりして、
+ * 全チャンネルで受信できなくなる。xcode4drv は 6.12 ではアンロードできないので、
+ * 戻すには再起動しかない(2026-12-25、mirakc が SIGKILL でチューナーのコマンドを止めて起きた。contrib/mirakc/README.md)。
+ * そこで、コマンドラインで起動されたときは、自分は見張り役(親)になって、実際の処理(ストリームを開閉する側)を子(作業役)に任せる。
+ *   - 見張り役は、SIGINT/SIGTERM を作業役へ転送し、作業役の終了コードをそのまま返す。ストリームには触れない。
+ *   - 作業役は prctl(PR_SET_PDEATHSIG, SIGTERM) で「親が死んだら SIGTERM」を受ける。見張り役が SIGKILL で死んでも、作業役は
+ *     通常の SIGTERM と同じ経路(stop_flag → close_streams_session → release_tuner)で、自分でストリームを閉じて終わる。
+ *     出力側(パイプ)が閉じたときの SIGPIPE も同じ経路。
+ * 作業役まで SIGKILL されたとき(OOM キラー、プロセスグループやcgroup全体への SIGKILL など)は、この仕組みでは防げない。残ったストリームは、
+ * 次の起動がジャーナルで閉じる(jn_recover。設計書 §3.5 は「ストリームは開いたプロセスから閉じる」としているが、後から別プロセスが閉じても
+ * 実機では回復した。ただし保証はできないので、見張り役で防げる場合は、そちらで防ぐ)。
+ * --no-supervise で、従来どおり 1 プロセスで動く(比較・調査用)。 */
+#define PR_SET_PDEATHSIG_ 1
+static volatile long sup_child;
+static void on_sup_sig(int s) { long c = sup_child; if (c > 0) sys3(SYS_kill, c, s, 0); }
+/* 戻り値: 0=自分は作業役(または fork に失敗して単独で続ける)なので、そのまま処理を続ける。1=自分は見張り役で、*rc に作業役の終了コード */
+static int supervise(int *rc) {
+    long me = sys3(SYS_getpid, 0, 0, 0), pid; int st = 0;
+    unsigned long sa[6];
+    sa[0] = 0; sa[1] = (unsigned long)on_sup_sig; sa[2] = sa[3] = sa[4] = sa[5] = 0;
+    sys6(SYS_rt_sigaction, SIGINT_, (long)sa, 0, 16, 0, 0);
+    sys6(SYS_rt_sigaction, SIGTERM_, (long)sa, 0, 16, 0, 0);
+    pid = sys3(SYS_fork, 0, 0, 0);
+    if (pid < 0) return 0;			/* fork できなければ、従来どおり単独で動く */
+    if (pid == 0) {
+        sup_child = 0;
+        set_sig(SIGINT_); set_sig(SIGTERM_); set_sig(SIGPIPE_);		/* 親が死んだ通知(SIGTERM)を受ける前に、本来のハンドラへ */
+        sys3(SYS_prctl, PR_SET_PDEATHSIG_, SIGTERM_, 0);
+        if (sys3(SYS_getppid, 0, 0, 0) != me) sys3(SYS_exit, 1, 0, 0);	/* prctl の前に親が死んでいた(通知は来ない)。まだ何も開いていない */
+        return 0;
+    }
+    sup_child = pid;
+    for (;;) {
+        long r = sys3(SYS_waitpid, pid, (long)&st, 0);
+        if (r == pid) break;
+        if (r == -4) continue;			/* EINTR: 転送したシグナルのハンドラから戻ってきた */
+        st = 0x100; break;
+    }
+    *rc = (st & 0x7f) ? 128 + (st & 0x7f) : (st >> 8) & 0xff;
+    return 1;
+}
+
 int main_c(long *sp) {
-    int argc = (int)sp[0], ai, npos = 0, do_scan = 0;
+    int argc = (int)sp[0], ai, npos = 0, do_scan = 0, no_sup = 0;
     char **argv = (char **)(sp + 1);
     const char *pos[3] = { 0, 0, 0 };
     unsigned long want_sid = 0, freq_hz = 0, dur_ms = 0, port = 0, cli_tsid = 0; int ofd = 1;
@@ -2091,6 +2204,7 @@ int main_c(long *sp) {
         else if (streq(a, "--scan-sat")) do_scan = 2;
         else if (streq(a, "--scan-all")) do_scan = 3;
         else if (streq(a, "-v")) verbose = 1;
+        else if (streq(a, "--no-supervise")) no_sup = 1;      /* 見張り役を置かず、従来どおり 1 プロセスで動く(SIGKILL への耐性は無くなる。比較・調査用) */
         else if (streq(a, "--bs-power")) bs_power = 1;       /* 衛星の初期化でアンテナ給電(約15V)を入れる。CATV・ブースターには使わない。既定は OFF */
         else if (streq(a, "--dual-tuner")) dual_mode = 1;       /* 地デジと衛星を同時に使う(試験的)。既定は従来どおり1系統 */
         else if (streq(a, "--device") || streq(a, "--lnb") || streq(a, "--udp") || streq(a, "--port") || streq(a, "--http")) ai++;
@@ -2098,7 +2212,9 @@ int main_c(long *sp) {
         else if (npos < 3) pos[npos++] = a;
     }
     if (port) { logv = 1; return listen_port(port); }        /* 待ち受け(親)は既定のシグナル動作のまま。各子プロセスがハンドラを設定する */
+    if (!no_sup && (do_scan || npos >= 3 - (freq_hz ? 1 : 0))) { int src = 0; if (supervise(&src)) return src; }	/* 使い方の誤り(下の usage)では見張り役を置かない */
     set_sig(SIGINT_); set_sig(SIGTERM_); set_sig(SIGPIPE_);
+    cli_wait = 1;
     if (do_scan) return scan(1, do_scan == 2 ? 1 : do_scan == 3 ? 2 : 0);
     if (npos < 3 - (freq_hz ? 1 : 0)) { err("usage: nasne-recpt1 [--sid N] [--tsid N] [-v] [--dual-tuner] <ch 13-62 | BS1-BS23(奇数。BS15_0 のようにスロット付きも可) | CS2-CS24(偶数) | --freq MHz> <秒数|-> <出力|->\n       nasne-recpt1 --scan [--scan-sat | --scan-all] | --listen <port>\n"); return 2; }
     {

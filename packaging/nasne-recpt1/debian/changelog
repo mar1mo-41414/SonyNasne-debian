@@ -1,3 +1,54 @@
+nasne-recpt1 (1.6.1) nasne-bookworm; urgency=medium
+
+  * Report a failed write to the output instead of ending silently with
+    exit status 0. When the output file could not be written (for example
+    the disk or /tmp, a 64 MB tmpfs on the nasne, was full), a capture
+    produced 0 bytes and still returned 0 with no message, which looked like
+    "the tuner stopped receiving". It now prints the errno (and "no space"
+    for ENOSPC) and returns 1. A client that simply closes the pipe or the
+    connection (EPIPE / ECONNRESET, e.g. mirakc stopping a stream, "| head")
+    is not an error and behaves as before; the HTTP server is unchanged.
+  * Do not log "terminated by signal" for SIGPIPE: the reader closing the
+    pipe is a normal way for a stream to end.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 25 Dec 2026 19:00:00 +0900
+
+nasne-recpt1 (1.6) nasne-bookworm; urgency=medium
+
+  * Survive SIGKILL. A process killed with SIGKILL cannot close its streams,
+    and the driver does not close them when the fd is released, so the next
+    start failed with "PSI stream cannot be opened" on every channel and only
+    a reboot helped. This happened whenever a client stopped the tuner command
+    with SIGKILL (mirakc always does), and also for the OOM killer or a
+    process-group kill.
+  * Command-line runs (recpt1-compatible use: Mirakurun, mirakc, tvheadend,
+    EPGStation, --scan) now start as a small supervisor plus a worker child.
+    The worker asks for SIGTERM when its parent dies (PR_SET_PDEATHSIG), so
+    when only the supervisor is killed, the worker closes its streams the
+    normal way and exits. Verified on a real unit: 8 runs in a row where only
+    the supervisor was killed with SIGKILL (timeout --foreground -s KILL), and
+    mirakc driving nasne-recpt1 directly (scan, clock sync, EPG collection,
+    8 preempting streams with disconnects), left the tuner healthy. Before,
+    one such kill was enough to break it. The wrapper script that
+    contrib/mirakc used (tuner.sh) is no longer needed.
+  * When the worker is killed too, the handles of the open streams are kept
+    in a small journal (/tmp/nasne-recpt1-streams-*, written while the tuner
+    lock is held). The next process that takes the lock closes the leftover
+    streams first if the writer is gone. On a real unit, one SIGKILL of the
+    only process was followed by 6 normal captures (without the journal the
+    second capture already returned nothing), 8 kills with a pause between
+    them were all recovered, and killing the whole process group once was
+    also recovered. The server (--listen) uses the same journal: after a
+    SIGKILL of the process serving a stream, the next 4 requests succeeded.
+    This relies on closing streams from another process, which the driver
+    does not promise; it is a safety net, the supervisor is the real fix.
+  * Command-line runs wait up to 5 seconds when the tuner is busy (exit code
+    3 after that), so a start right after a killed one does not fail while
+    the previous worker is still closing. --no-supervise runs as a single
+    process as before. A signal that ends a run is now logged.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 25 Dec 2026 17:30:00 +0900
+
 nasne-recpt1 (1.5) nasne-bookworm; urgency=medium
 
   * Fix video glitches on high-bitrate streams (Issue #36). With xcode4drv
