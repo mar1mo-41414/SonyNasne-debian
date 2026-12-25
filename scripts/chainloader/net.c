@@ -58,9 +58,7 @@ void xcl_led(u32 mask)
  *                     段階 n の定常パターンに移る
  *   xcl_stage_burst(n) 失敗事象(タイムアウト等)の表示だけを行い、
  *                     定常パターンは現在段階のものへ戻す
- *   xcl_stage_halt(n)  終端停止。B 点灯+A の n 回点滅+長消灯を繰り返す
- * 段階番号と定常パターンの対応表は
- * docs/claude/2026-11-13-debian-dlm-s0-marker-build.md が正。 */
+ *   xcl_stage_halt(n)  終端停止。B 点灯+A の n 回点滅+長消灯を繰り返す */
 static u32 stage_cur;
 
 static u32 stage_led_pattern(u32 n)
@@ -543,8 +541,7 @@ void xcl_net_init(void)
  * 全く同一の物理レジスタ(CG_RESET_REG、offset 0x0000)への書き込みで、
  * ローダーは従来これを起動の最初期(xcl_net_init、SATA パルスより前)
  * にしか行っておらず、「SATAパルス〜hw_initの間」という実機と同じ相対
- * 位置では一度も再現していなかった(docs/claude/
- * 2026-12-06-stage4-inflate-investigation.md の訂正節参照)。
+ * 位置では一度も再現していなかった。
  *
  * eth_cold_init() を単純にもう一度呼ぶと、GPIO3 経由の外部 PHY リセット
  * 分岐は ETH_CTRL_REG の RESETN が既に立っているため自動的にスキップ

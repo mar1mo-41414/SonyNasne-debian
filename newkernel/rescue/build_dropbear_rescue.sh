@@ -1,7 +1,6 @@
 #!/bin/bash
 # 救援ブート S1 用 dropbear (dropbearmulti) のビルド。
-# musl 静的リンクにする理由: glibc 静的だと 1.1MB を超えて KNL スロットに収まらない
-# (実測は docs/claude/2026-11-22-rescue-boot-s1.md)。
+# musl 静的リンクにする理由: glibc 静的だと 1.1MB を超えて KNL スロットに収まらない(実測)。
 # 使い方: ./build_dropbear_rescue.sh <作業ディレクトリ>
 #   作業ディレクトリにツールチェーンとソースを取り、dropbearmulti-rescue を作る。
 set -eu

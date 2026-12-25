@@ -7,7 +7,7 @@ OUT="${1:?出力ディレクトリ}"
 if [ "${2:-}" = "conv" ]; then   # 変換用: init_boot_conv.c(設計 §7)。dev/proc/sys/p3/newroot と、外部 miniroot の置き場 sbin を用意する
   rm -rf "$OUT"; mkdir -p "$OUT"/{dev,proc,sys,p3,newroot,sbin}
   mipsel-linux-gnu-gcc -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -Os -fno-builtin -e __start -o "$OUT/init" "$HERE/init_boot_conv.c"
-  # 自前 miniroot の本体(nminit)を組込みで /sbin/miniroot-init に置く(R8 の解、docs/claude/2026-12-18-bknl-rescue-replacement-plan.md)。
+  # 自前 miniroot の本体(nminit)を組込みで /sbin/miniroot-init に置く(R8 の解)。
   # E34 でローダーは 6.12 へ外部 initrd(rd_*)を渡さないため、外部経由ではなく組込みにして、分岐 1.5 から exec させる。
   # MINIROOT_INIT=<nminit のパス>(scripts/miniroot/build.sh の出力)。指定なしなら入れない(従来どおり)
   if [ -n "${MINIROOT_INIT:-}" ]; then

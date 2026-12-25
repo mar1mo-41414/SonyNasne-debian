@@ -41,7 +41,7 @@ if [ "${XC_DEV_KEXEC:-0}" = 1 ]; then
   # KEXEC を有効にすると PHYSICAL_START(リンクアドレス)の既定値が変わるので、4 段目の流儀(0x90040000)に固定し、CRASH_DUMP は切る
   "$SRC/scripts/config" --file "$OUT/.config" -e KEXEC -d CRASH_DUMP -d PROC_VMCORE --set-val PHYSICAL_START 0xffffffff90040000
 fi
-# 追加の kconfig 指定(scripts/config の引数。例: 救援カーネルの RD_XZ 化。docs/claude/2026-12-18-bknl-rescue-replacement-plan.md)
+# 追加の kconfig 指定(scripts/config の引数。例: 救援カーネルの RD_XZ 化)
 if [ -n "${XC_CONFIG_EXTRA:-}" ]; then
   # shellcheck disable=SC2086
   "$SRC/scripts/config" --file "$OUT/.config" $XC_CONFIG_EXTRA

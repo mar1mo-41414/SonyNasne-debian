@@ -64,8 +64,7 @@ void xcl_flush(void);
 void xcl_udelay(u32 us);
 void xcl_mdelay(u32 ms);
 void xcl_led(u32 mask);
-/* 段階マーカー(LED 計装。段階番号と LED パターンの対応表は
- * docs/claude/2026-11-13-debian-dlm-s0-marker-build.md が正) */
+/* 段階マーカー(LED 計装) */
 void xcl_stage(u32 n);		/* 境界表示+段階 n の定常パターンへ */
 void xcl_stage_ex(u32 n, u32 steady);	/* 同上だが定常パターンを指定 */
 void xcl_stage_burst(u32 n);	/* 失敗事象の表示のみ(定常は現在段階へ復帰) */
@@ -80,8 +79,8 @@ void xcl_net_set_mac(const u8 mac[6]);
 u32 xcl_csr_rd(u32 addr);
 void xcl_csr_wr(u32 addr, u32 val);
 /* E32(2026-12-07): eth_cold_init()+ec_init() をもう一度やり直すための
- * 公開ラッパ。docs/claude/2026-12-06-stage4-inflate-investigation.md の
- * 「訂正: GMACのCG_RESET_REGがSATAと同一レジスタ」節の実験用 */
+ * 公開ラッパ。「GMACのCG_RESET_REGがSATAと同一レジスタ」という
+ * 訂正の実験用 */
 void xcl_net_eth_reset_pulse(void);
 
 /* デバッグモニタ(dbgmon.c、2026-12-07追加)。UART/JTAG/C2が全て未実装と

@@ -1,8 +1,7 @@
 /* nasne 変換用 6.12 カーネルの initramfs の /init(libc なし、静的)。
  * init_boot.c(#142、現行本番 init)を書き換えずに並行開発するための変換対応版。
  *
- * 根拠: docs/claude/2026-11-12-debian-dlm-from-scratch-design.md §7
- * 「変換用カーネルの init 仕様」(feasibility 条件6 の具体化)。
+ * 根拠: 「変換用カーネルの init 仕様」(feasibility 条件6 の具体化)。
  * 現行 init_boot.c は失敗時すべて fail-stop(kmsg 出力+無限 sleep)で
  * フォールバック分岐を持たない。本ファイルは次の分岐を追加する:
  *

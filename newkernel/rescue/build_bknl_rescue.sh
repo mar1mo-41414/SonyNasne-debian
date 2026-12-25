@@ -4,7 +4,6 @@
 #   できるもの: <作業ディレクトリ>/BKNL_rescue.bin(BKNL スロットへそのまま書けるセグメント)
 #   既定は配布用ビルド(local.env を読まず、鍵なし)。第4引数に dev を渡すと local.env の ip=/netconsole= を焼き込む(自分の機体の観測用。配布禁止)。
 #   前提: newkernel/build.sh が通る環境、zopfli(apt install zopfli)、dropbearmulti は build_dropbear_rescue.sh で作ったもの。
-#   計画・容量: docs/claude/2026-12-18-bknl-rescue-replacement-plan.md
 set -euo pipefail
 WORK="${1:?usage: build_bknl_rescue.sh <workdir> <dropbearmulti> <template_spi> [dev]}"
 DB="${2:?dropbearmulti}"; TPL="${3:?template spi}"; MODE="${4:-dist}"

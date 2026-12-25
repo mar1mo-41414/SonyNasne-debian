@@ -100,7 +100,7 @@ static int streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b
 #define SIGTERM_ 15
 
 static long fd;
-static int owner_mode;			/* 1 のとき、このプロセスは系統の担当プロセス (担当プロセス方式。設計書: docs/claude/2026-11-10-dual-owner-process-design.md) */
+static int owner_mode;			/* 1 のとき、このプロセスは系統の担当プロセス (担当プロセス方式) */
 static int owner_keep_g;		/* 段階2: 担当が自系統の GENERIC を保持して使い回す */
 static int owner_has_g;			/* 担当が GENERIC を保持している (h_g0/h_g1 が有効) */
 static volatile int stop_flag;
@@ -1659,7 +1659,7 @@ static void send_playlist(int sock, const char *req) {
 }
 
 
-/* ---- 担当プロセス方式 (Issue #12。設計書: docs/claude/2026-11-10-dual-owner-process-design.md) ----
+/* ---- 担当プロセス方式 (Issue #12) ----
  * 段階1 (地デジ担当のみの骨格): --dual-tuner のとき、待ち受け親が地デジの接続 fd を
  * SCM_RIGHTS で地デジ担当プロセスへ渡し、担当が session() を1つずつ直列に実行する。
  * 段階2からは地デジ担当が GENERIC を開いたまま使い回す (owner_keep_g。PSI/SECUREDTS は開き直す)。

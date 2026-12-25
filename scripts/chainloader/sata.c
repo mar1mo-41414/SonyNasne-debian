@@ -265,8 +265,7 @@ static int sata_fail(const char *stage)
 	return -1;
 }
 
-/* E2 (2026-11-16 再開フェーズ4、docs/claude/
- * 2026-11-16-sata-defect-resumption.md §4 E2): CG リセット
+/* E2 (2026-11-16 再開フェーズ4 の実験 E2): CG リセット
  * パルスを単独のヘルパに切り出したもの。パルスの意味論
  * (立てる→落とすの2書き込み) と前後の読み戻し表示 (E3 (i))
  * は E1 と同一 */
@@ -312,8 +311,8 @@ static int sata_init_attempt(void)
 	sata_cg_pulse();
 	xcl_wbarrier();
 	xcl_udelay(300000);
-	/* E32(2026-12-07): docs/claude/2026-12-06-stage4-inflate-investigation.md
-	 * の訂正節。公式カーネルは SATA パルス(plat_mem_setup、最初期)と
+	/* E32(2026-12-07): 調査の訂正節より。
+	 * 公式カーネルは SATA パルス(plat_mem_setup、最初期)と
 	 * hw_init(xc_ahci_probe、device_initcall)の間に、Ethernet の
 	 * plat_eth_init() が CG_RESET_REG(SATA_RESET_MASK と同一の物理
 	 * レジスタ)へ ETH0/1_RESET_MASK の R-M-W を実際に挟んでいる
@@ -375,8 +374,7 @@ static int sata_init_attempt(void)
 	 *       PORT_IRQ_STAT 読み、立っていれば書き戻し(クリア)
 	 *       HOST_IRQ_STAT(グローバルIS) に 1<<port_no を書く
 	 *     HOST_CTL |= HOST_IRQ_EN (GHC.IE)
-	 * E22ラウンド2(docs/claude/2026-11-16-sata-defect-resumption.md
-	 * §39.3・§40.2)で、カーネルの真コールド確立はGHC.HR完了から
+	 * E22ラウンド2で、カーネルの真コールド確立はGHC.HR完了から
 	 * ポート初期化完了までの短い窓(数百μs)で起きていたと分かって
 	 * おり、E7/E26/E27/E28/E29は個別の単一変数実験としては試したが、
 	 * ベンダーと同じ相対位置・同じ順序・待ち無しの連続実行では

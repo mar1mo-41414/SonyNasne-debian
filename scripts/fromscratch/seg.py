@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """完全自作セグメント(KNL/RFS/DLM)の生成・検証ライブラリ。
 
-設計: docs/claude/2026-11-12-debian-dlm-from-scratch-design.md §5
 実測フォーマット(公式 KRST3101_0260_SECURE.dlm の3セグメントで確認済み):
 
   ヘッダ64バイト(平文。格納時は Blowfish-CBC 暗号化、IV=0):

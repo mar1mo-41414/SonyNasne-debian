@@ -1,4 +1,4 @@
-/* BKNL 起動(設計 §3.2 の保険経路。IP Reset 押下での救援起動にも使う、docs/claude/2026-12-18-bknl-rescue-replacement-plan.md)。
+/* BKNL 起動(設計 §3.2 の保険経路。IP Reset 押下での救援起動にも使う)。
  *
  * 主経路(/boot・ネット取得)が失敗したら、SPI の BKNL スロット
  * (0x380000)にある公式カーネルセグメントを読み、4段目ブートと同じ

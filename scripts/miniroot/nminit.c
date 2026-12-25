@@ -1,9 +1,6 @@
 /* nminit: 完全自作 miniroot の /init(静的・libc 不使用・生 syscall)。
  *
- * 設計: docs/claude/2026-11-12-debian-dlm-from-scratch-design.md §4
- * (本文書の §2.3/§4 は欠落しているため、feasibility 文書 §5.1/§5.2 の
- * 公式 miniroot の実測動作と設計 §0/§7 から契約を再構成した。再構成の
- * 判断根拠はフェーズ1記録に明記。)
+ * 公式 miniroot の実測動作から、下の契約を再構成した。
  *
  * 契約(再構成版):
  *  C1 /init として PID1 で動き、proc/sys/dev を用意し /dev/kmsg へ記録する

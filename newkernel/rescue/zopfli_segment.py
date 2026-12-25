@@ -3,7 +3,7 @@
 だけ zopfli 製に差し替えたもの。枠組み (64 バイトヘッダ、テンプレートの
 gzip ヘッダ流用、CRC32/ISIZE トレーラ、8 バイト詰め、Blowfish-CBC、
 ヘッダ CRC) は build_knl.py と同一で、展開結果はバイト単位で一致する。
-zopfli の分だけセグメントが小さくなる (実測は docs/claude/2026-11-22-rescue-boot-s1.md)。
+zopfli の分だけセグメントが小さくなる。
 
 使い方:
   zopfli_segment.py <spi.bin> <out_segment.bin> --kernel vmlinux.knl.bin

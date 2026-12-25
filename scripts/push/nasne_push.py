@@ -2,9 +2,7 @@
 """
 nasne_push.py — 公式 FW アップデート経路 (webapi 64210) で .dlm を機体に適用するツール
 
-開発側専用ツール (公開しない)。方式の調査・実験記録は
-docs/claude/2026-11-10-dlm-official-update-survey.md、設計は
-docs/claude/2026-11-11-push-tool-design.md を参照。
+使い方・方式は docs/25_official_update_push.md を参照。
 
 できること:
   inspect  .dlm / KRST パッケージのオフライン検査
@@ -13,8 +11,7 @@ docs/claude/2026-11-11-push-tool-design.md を参照。
   push     検査 → 機体の現行バージョン取得と比較 (版ゲート事前チェック) →
            ファイル配信 (HTTP サーブ) → updateFileDownload 送信 →
            updateProgressGet 監視 → 再起動後の版表示で成否判定
-           完全自作 debian.dlm (設計 docs/claude/2026-11-12-debian-dlm-
-           from-scratch-design.md) 向けには次も行える:
+           完全自作 debian.dlm 向けには次も行える:
              --stamp          push 時にスタンプ (scripts/fromscratch/
                               stamp.py の stamp_package を呼ぶ。ベース
                               URL とペイロードの SHA-256 を刻んでから投げる)
