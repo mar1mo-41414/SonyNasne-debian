@@ -1,3 +1,19 @@
+nasne-recpt1 (1.5) nasne-bookworm; urgency=medium
+
+  * Fix video glitches on high-bitrate streams (Issue #36). With xcode4drv
+    1.2 and later, a read with timeout=1 no longer returns at once but waits
+    about 28 ms. The streaming loop read the PSI (SI) stream once per loop, so
+    every loop stalled for 28 ms and the amount taken per loop (64 KB at most)
+    capped the stream at about 16.5 Mbps; BS channels above that (17-18 Mbps)
+    were garbled. The PSI stream is now read every 250 ms (SI needs only a few
+    KB per second; the 8-slot ring is far from full). Measured on terrestrial
+    ch27 (about 16 Mbps): the share of time spent waiting dropped from 88% to
+    6%, and the TS stays continuous (0 CC errors in 240 s).
+  * Pass the CDT (station logo, PID 0x29) packets together with the other SI
+    packets, so that logos reach the client (Issue #38).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 25 Dec 2026 09:00:00 +0900
+
 nasne-recpt1 (1.4) nasne-bookworm; urgency=medium
 
   * One-segment (1seg) services can now be streamed: request them with

@@ -723,7 +723,7 @@ static unsigned long session_want_sid = 0;
 static int is_si_pid(unsigned long pid) {
     /* want_sid 指定時はファームウェア生成のシングルサービスPAT(PID 0)を出力するため、PSIの元PATは除外 */
     if (session_want_sid && pid == 0) return 0;
-    if (pid == 0 || (pid >= 0x10 && pid <= 0x14) || pid == 0x23 || pid == 0x24 || (pid >= 0x26 && pid <= 0x28)) return 1;
+    if (pid == 0 || (pid >= 0x10 && pid <= 0x14) || pid == 0x23 || pid == 0x24 || (pid >= 0x26 && pid <= 0x29)) return 1;
     return 0;
 }
 static int out_fd = 1;
@@ -967,6 +967,10 @@ static int parse_channel_str(const char *s, int *is_sat, unsigned long *val, uns
 }
 
 #define BUSY_WAIT_MS 10000
+/* PSI ストリームを読みに行く間隔。xcode4drv 1.2 以降、timeout=1 の読み取りは「即戻る」ではなく約 28ms 待つ(Insert_Ioctl_Into_Timer_Queue の
+ * 判定変更でキューに入るため)。メインループ 1 周ごとに読むと、そのたびに 28ms 止まり、1 周で取り込める量(上限 64KB)で
+ * 約 16.5Mbps が頭打ちになる(Issue #36。BS の 17〜18Mbps で映像が乱れる)。SI は毎秒数 KB なので、250ms 間隔で足りる(8 槽リング) */
+#define PSI_POLL_MS 250
 static long lockfd = -1;
 #define LOCK_LEGACY	"/tmp/nasne-recpt1.lock"
 #define LOCK_T		"/tmp/nasne-recpt1-T.lock"
@@ -1182,6 +1186,7 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     t_start = now_ms();
     {   /* 診断: セッションの開始から、映像/音声の最初のパケットが出るまでの時間を記録する(Issue #12: 同時開始で BS の映像・音声が遅れる件) */
     int av_first = 0, psi_ready = 0;
+    unsigned long last_psi = 0;
     while (!stop_flag) {
         unsigned long rv, idx, sz, k;
         if (sg_using && !av_first && !sg_regen_tried && now_ms() - t_start >= SG_REACT_MS) {
@@ -1225,8 +1230,9 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
             for (dn = 0; dn < 8 && recv_pt(1, &dp, &dsz); dn++) {}
             psi_ready = 1;
         }
-        if (psi_ready) { /* SI(NIT/SDT/EIT/TOT 等)をPSIストリームから混ぜる(8槽リングを最大8槽まで掃く) */
+        if (psi_ready && now_ms() - last_psi >= PSI_POLL_MS) { /* SI(NIT/SDT/EIT/TOT 等)をPSIストリームから混ぜる(8槽リングを最大8槽まで掃く)。間隔は PSI_POLL_MS */
             unsigned char *p; unsigned long psz; int pt_n;
+            last_psi = now_ms();
             for (pt_n = 0; pt_n < 8 && recv_pt(1, &p, &psz); pt_n++)
                 for (k = 0; k + 188 <= psz; k += 188)
                     if (p[k] == 0x47 && is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
