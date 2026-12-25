@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * 前面LED(SoCのGPIOポート10)による、UARTの無い本体向けの起動デバッグ。
- *   LED_A(bit0x100)・LED_B(bit0x200)。Webカメラ(scripts/camera/ledtrace.py)で読む。
+ *   LED_A(bit0x100)・LED_B(bit0x200)。Webカメラで読む。
  *   段階 n(0〜15)= 4ビット(上位から): LED_B=ビット、LED_A を0.3秒点灯/0.6秒消灯(カメラの残光で点灯が延びて見えるため)。最後に1.2秒空ける。
  *   panic = LED_B を高速点滅(0.1秒周期)。
  * CP0 count(約256MHz)で待つので、タイマの初期化前から使える。

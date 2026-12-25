@@ -195,7 +195,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
    ├─ release/                … 配布物(debian.dlm・vmlinux.bin・bknl.bin・root12.img.gz・.deb)のビルド(build_dist.sh)
    ├─ chainloader/            … チェーンローダー(SPI の KNL スロット。HDD の sys1 からカーネルを読む)
    ├─ miniroot/ installer/ fromscratch/ … 自前の miniroot、インストーラー、debian.dlm(KRST)の組み立て
-   ├─ verify/                 … 検証用: Markdown のリンク切れ検査(check_links.py)、TS 破損の長時間検査(soak_ts_monitor.py)
+   ├─ verify/                 … 検証用: リンク切れ検査(check_links.py・check_path_refs.py)、TS 破損の長時間検査(soak_ts_monitor.py)
    ├─ watchdog/               … MCUウォッチドッグ停止(mcui2c、initサービス)
    ├─ newkernel/              … 新カーネル(6.12)用の rootfs 作成・導入・サービス(Debian 12)
    ├─ tools/                  … 実機用のツール(`nasne-recpt1`(TS取得・HTTP配信)、I2C、ioctl、/dev/mem、MTD書き込み、B-CAS)

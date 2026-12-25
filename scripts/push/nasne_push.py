@@ -358,7 +358,7 @@ def detect_serve_ip(target_ip: str) -> str:
 class _PayloadHandler(http.server.BaseHTTPRequestHandler):
     """配信フォルダ内の複数ファイルを名前で配るハンドラ。
 
-    インストーラ (scripts/installer/installer.sh) が root12.img.gz を
+    インストーラ (scripts/installer/rootfs/installer.sh) が root12.img.gz を
     `wget -c` で再開可能に取得するため、Range リクエストに対応する。
     """
     files: dict = {}          # "/<name>" -> Path

@@ -86,13 +86,13 @@
 │   ├── release/                         配布物(debian.dlm・vmlinux.bin・bknl.bin・root12.img.gz・.deb)のビルド(build_dist.sh)
 │   ├── chainloader/ miniroot/ installer/ fromscratch/   チェーンローダー、自前 miniroot、インストーラー、KRST の組み立て
 │   ├── push/                            公式アップデート経路で .dlm を送る(nasne_push.py)
-│   ├── verify/                          検証用(Markdown のリンク切れ検査 check_links.py、TS 破損の長時間検査 soak_ts_monitor.py)
+│   ├── verify/                          検証用(リンク切れ検査 check_links.py・check_path_refs.py、TS 破損の長時間検査 soak_ts_monitor.py)
 │   ├── nasne_setup.py                   一括ビルド/セットアップ
 │   ├── nasne_mirakurun_conf.py          Mirakurun 設定の生成(`--dual` で 2 チューナー)
 │   ├── fetch_gpl_sources.sh             SIE 公開 GPL ソースの取得(`gpl_src/` へ。sha256 検証つき)
 │   └── nasne_db.py / dlm_crypto.py / build_dlm.py / build_knl.py / spi_*.py   暗号・SPI・DLM の解析/生成ツール
 ├── contrib/                             EPGStation / tvheadend / Samba / Home Assistant 連携
-├── .githooks/ .linkcheck-ignore         コミット前のリンク切れ検査(§5.4)
+├── .githooks/ .linkcheck-ignore .pathref-ignore   コミット前のリンク切れ検査(§5.4)
 └── local.env                            環境依存の設定(git 管理外。自分で作る。§4)
 ```
 
@@ -185,6 +185,7 @@ scripts/release/build_dist.sh <出力先> --vmajor 3 --vsub N   # 配布物(debi
 
 - コミットメッセージは日本語、要点を 1 行目に。
 - **リンクを貼る・直す・消す・移動したら、リンクを検査する**: `python3 scripts/verify/check_links.py`(git で追跡している `.md` の相対リンクとアンカーを調べる)。`git config core.hooksPath .githooks` で、コミット時に自動で走る。意図して許すものは `.linkcheck-ignore` に理由つきで書く。見出しの文言を変えると、アンカーが壊れる(§11.4)。
+  同じ hook で `python3 scripts/verify/check_path_refs.py` も走る(ソースのコメント・docstring・バッククォートの中の `docs/…` `scripts/…` が実在するか。`docs/11` の略記は `docs/11_*` で解決、`.gitignore` 対象のビルド出力は許す、意図して許すものは `.pathref-ignore`)。ファイルを移動・改名・削除したら、これも通す。
 - 公式 FW(`.dlm`)、SPI ダンプ、`SampleData/`、パスワード・トークンは**絶対にコミットしない**。コミット前に `git status` で確認する。
 - 他人のリポジトリへの push、PR のマージ、外部への投稿は、確認を取ってから。
 
@@ -213,7 +214,7 @@ scripts/release/build_dist.sh <出力先> --vmajor 3 --vsub N   # 配布物(debi
 | USB / ストレージ | ホットプラグを複数回、読み書き中の抜き取り、`fsck`。過電流検出は未実装(基板の信号が不明) |
 | 起床タイマ・電源 | `0x02 0x02` は書くと**即電源断**。`nasne-waked` 経由でのみ |
 | SPI 書き込み | §2 の 1〜3。読み戻しの md5 を必ず記録 |
-| Markdown のリンク・見出しを変えた | `python3 scripts/verify/check_links.py`(§5.4)。通らないとコミットしない |
+| Markdown のリンク・見出しを変えた、ファイルの移動・改名・削除をした | `python3 scripts/verify/check_links.py` と `python3 scripts/verify/check_path_refs.py`(§5.4)。通らないとコミットしない |
 | 文書・成果物を公開する前 | 環境固有情報(ホスト名、IP、シリアル、チップ ID、認証情報)が無いか、公式 FW・SPI ダンプが混ざっていないか |
 
 ---
@@ -385,7 +386,7 @@ N 回中 M 回(条件を変えると変わるか)
 1. この文書、[docs/00](docs/00_where_to_start.md)、[docs/10](docs/10_status_and_limits.md)、[docs/20](docs/20_compatibility_and_reports.md)、[docs/28](docs/28_debian12_distribution.md)(配布版)、[docs/22](docs/22_new_kernel_612.md)(カーネル)を読む。`start-note.md` があれば先に読む(読み取り専用。編集しない。`.gitignore` に入れる)。
 2. `git status` と `git log --oneline -10` で現況を確認する。
 3. 実機を触る前に、`local.env` の `NASNE_IP` へ ssh が通るか、いまの構成(従来版か 6.12 か)を確認する(`uname -r`、`cat /etc/debian_version`)。
-4. 変更したら: 試験 → docs(該当する手順書、確認状況は docs/20)→ リンク検査(`scripts/verify/check_links.py`)→ コミット。
+4. 変更したら: 試験 → docs(該当する手順書、確認状況は docs/20)→ リンク検査(`scripts/verify/check_links.py`・`scripts/verify/check_path_refs.py`)→ コミット。
 5. 分からないこと、この文書と食い違う状況は、勝手に直さず、人間に確認する。
 
 

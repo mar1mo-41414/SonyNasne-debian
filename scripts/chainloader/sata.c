@@ -1,10 +1,10 @@
-/* SATA(AHCI)ポーリング読み出し。設計 docs/32 §2 (d)、実装の土台は
+/* SATA(AHCI)ポーリング読み出し。設計は docs/28、実装の土台は
  * newkernel/overlay/drivers/ata/ahci_xcode.c(SoC 初期化と間接窓)。
  *
  * - AHCI レジスタは物理 0x1fffd000 の間接窓越し(サイズ long、HOST0)
  * - 窓アクセスの前後は INTERLOCK7 ミューテックス(ID=1)を取る
  * - DMA 先は作業領域のバウンスバッファに固定し、CPU コピーで宛先へ
- *   (物理 0x10000000〜0x1003ffff は DMA で化けるため。docs/32 §1)
+ *   (物理 0x10000000〜0x1003ffff は DMA で化けるため)
  * - 1コマンド最大 255 セクタ(ベンダードライバの制限に合わせる)
  */
 #include "soc.h"
@@ -362,7 +362,7 @@ static int sata_init_attempt(void)
 	}
 	if (ahci_rd(AHCI_GHC) & GHC_HR)
 		return sata_fail("hr");
-	/* E33(2026-12-07、docs/35_sata_coldboot_status.md §6.1): ここから
+	/* E33(2026-12-07): ここから
 	 * ahci_vixs.c の実際の呼び出し順序を、待ちを挟まず忠実に再現する。
 	 *   vixs_ahci_reset_controller(host) [HR は上で既に発行・完了済み]:
 	 *     AE 再有効化 → restore_initial_config (CAP・PI を書き戻す)

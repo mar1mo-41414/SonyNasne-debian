@@ -36,7 +36,7 @@ MK=(make -C "$SRC" O="$OUT" ARCH=mips CROSS_COMPILE="$CC_PREFIX" -j"$JOBS")
 "$SRC/scripts/config" --file "$OUT/.config" --set-str INITRAMFS_SOURCE "$INITRAMFS"
 # xcode4drv.ko(モジュール)を使うため MODULES=y。ただし輸出シンボルの表(約90KB gzip)を、xcode4drv が使う分だけに絞る(KNL スロットに収めるため)
 "$SRC/scripts/config" --file "$OUT/.config" -e MODULES -e TRIM_UNUSED_KSYMS --set-str UNUSED_KSYMS_WHITELIST "$HERE/xc4drv/ksyms_whitelist.txt"
-# 開発用(チェーンローダーの試験): XC_DEV_KEXEC=1 で kexec を有効にする(KNL の容量が増えるので、通常のビルドでは使わない。docs/32)
+# 開発用(チェーンローダーの試験): XC_DEV_KEXEC=1 で kexec を有効にする(KNL の容量が増えるので、通常のビルドでは使わない)
 if [ "${XC_DEV_KEXEC:-0}" = 1 ]; then
   # KEXEC を有効にすると PHYSICAL_START(リンクアドレス)の既定値が変わるので、4 段目の流儀(0x90040000)に固定し、CRASH_DUMP は切る
   "$SRC/scripts/config" --file "$OUT/.config" -e KEXEC -d CRASH_DUMP -d PROC_VMCORE --set-val PHYSICAL_START 0xffffffff90040000

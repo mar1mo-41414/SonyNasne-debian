@@ -1,0 +1,9 @@
+# 意図して許すパス参照(scripts/verify/check_path_refs.py が読む)。形式: <ファイルの glob> <パスの正規表現> # 理由(必須)
+newkernel/build.sh                   ^scripts/config$             # Linux カーネルのソースツリー内の scripts/config(このリポジトリのものではない)
+newkernel/xc4drv/build.sh            ^scripts/module\.lds$        # Linux カーネルのソースツリー内の生成物(同上)
+scripts/build_tools.sh               ^scripts/userspace_tools$    # 公開版は scripts/tools、開発版は scripts/userspace_tools。両方の配置を探す実装なので、開発版の名前も書いてある
+scripts/nasne_hdd_rebuild.py         ^scripts/userspace_tools$    # 同上(ソースを両方の配置から探す)
+scripts/newkernel/pkg/build_debs.sh  ^scripts/userspace_tools     # 同上(開発側の作業コピーが有れば、パッケージ用のコピーと食い違っていないか確認する。公開版では該当なしで素通り)
+scripts/mngfix_dlm.py                ^scripts/userspace_tools/    # 開発版と共通のコメント(公開版では scripts/tools/mngfix.c)
+packaging/nasne-recpt1/jis0208_utf16.inc  ^scripts/userspace_tools/  # 自動生成ファイルの先頭コメント(開発版と共通。公開版では scripts/tools/gen_jis_table.py)
+packaging/nasne-recpt1/debian/changelog  ^contrib/mirakc$  # apt に登録済みの 1.6 の変更履歴。当時の記述を変えない(開発側の contrib/mirakc は公開側に無い。後継は packaging/nasne-mirakc)

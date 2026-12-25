@@ -1,4 +1,10 @@
 #!/bin/sh
-# Markdown のリンク切れ検査(scripts/verify/check_links.py)。通らないとコミットできない。
+# リンク切れ検査。どちらかが通らないとコミットできない。
+#   check_links.py     … Markdown の相対リンクとアンカー(#見出し)
+#   check_path_refs.py … ソースのコメント・docstring・スクリプト・バッククォートの中の `docs/…` `scripts/…` など
 # 有効にする: git config core.hooksPath .githooks
-exec python3 -I "$(git rev-parse --show-toplevel)/scripts/verify/check_links.py" --quiet
+root=$(git rev-parse --show-toplevel)
+rc=0
+python3 -I "$root/scripts/verify/check_links.py" --quiet || rc=1
+python3 -I "$root/scripts/verify/check_path_refs.py" --quiet || rc=1
+exit $rc

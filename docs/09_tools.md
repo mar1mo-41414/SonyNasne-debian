@@ -138,6 +138,21 @@ git config core.hooksPath .githooks                # コミット時に自動で
 
 切れがあると終了コード 1。意図して許すリンクは、リポジトリ直下の `.linkcheck-ignore` に、理由つきで書く。
 
+### `scripts/verify/check_path_refs.py` — リポジトリ内パス参照の検査
+
+`check_links.py` が見ない場所 ― ソースのコメント・docstring・シェルスクリプト・YAML・バッククォートの中 ― にある、`docs/…` `scripts/…` のような「リポジトリ直下からのパス」が、実在するかを調べる(標準ライブラリだけ)。ファイルを移動・改名・削除したときの、参照の消し忘れを見つける。
+
+- `docs/11` のように番号だけで文書を指す書き方は、`docs/11_*` があれば存在とみなす。拡張子 `.md` を省いた書き方(`docs/xxx`)も同様。
+- `.gitignore` の対象(ビルドで作られる出力・取得物。`newkernel/out/…` など)は、存在とみなす。手元にだけあって git に入っていないものは「切れ」。
+- `docs/*.md`・`docs/<名前>`・`docs/NN_…` のような glob・プレースホルダは調べない。
+
+```bash
+python3 scripts/verify/check_path_refs.py              # リポジトリ全体
+python3 scripts/verify/check_path_refs.py docs scripts/push   # 対象を絞る
+```
+
+切れがあると終了コード 1。意図して許すものは、リポジトリ直下の `.pathref-ignore` に、`<ファイルの glob> <パスの正規表現> # 理由`(理由は必須)で書く。pre-commit(`git config core.hooksPath .githooks`)と CI で、`check_links.py` と一緒に走る。
+
 ## 環境構築
 
 ### `fetch_gpl_sources.sh` / `kernel_build/`

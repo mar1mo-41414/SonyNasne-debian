@@ -40,3 +40,15 @@ knl_new.bin
 
 # 環境依存の設定(各自が作る)
 local.env
+
+# newkernel のビルドで作られる・取得される物(build.sh / mk_root.sh / 各ビルドスクリプトが作る)
+newkernel/dl/
+newkernel/linux-*/
+newkernel/out/
+newkernel/rootfs12/
+newkernel/initramfs/root/
+newkernel/kexec-tools-*/
+newkernel/xc4src/
+newkernel/xc4src_orig/
+newkernel/xc4build/
+scripts/installer/out/
