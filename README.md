@@ -21,7 +21,7 @@ SIE(旧SCE)製ネットワークレコーダー **nasne**(CECH-ZNR2J・ZNR1J、C
 > ### ⚠️ 変換すると、HDD の公式データ(録画・設定)は**消えます。元には戻せません。**
 > p3(録画用の区画)は Debian のルートファイルシステムに作り直されます。**録画は、変換の前に公式の方法で救出してください。**
 > 付属の push ツールは、消去を承認する `--erase-recordings` を付けないと動きません。
-> 公式へ戻す場合は、**変換の前に取った SPI のバックアップ**が要ります(変換のツールは SPI のバックアップを作りません。[docs/16](docs/16_spi_backup_dlm.md) のバックアップ用 `.dlm` で取ると、HDD の `sys1` の `spi_backup/` に保存され、変換後も残ります)。この `spi_backup/` が nasne の中にあれば、**Debian の nasne の上から、HDD を外さず外付けの機器も使わずに戻せます**([USER_GUIDE](docs/release/USER_GUIDE.md#公式へ戻す)、仕組みは [docs/29](docs/29_return_to_official.md))。残っていないときは [docs/16](docs/16_spi_backup_dlm.md) です。
+> 公式へ戻す場合は、**変換の前に取った SPI のバックアップ**があると確実です(変換のツールは SPI のバックアップを作りません。[docs/16](docs/16_spi_backup_dlm.md) のバックアップ用 `.dlm` で取ると、HDD の `sys1` の `spi_backup/` に保存され、変換後も残ります)。バックアップが無くても、変換した直後の状態なら、公式 v2.60 のパッケージから SPI を組み直して戻せます(`--spi-from-official`)。これらの材料が nasne の中にあれば、**Debian の nasne の上から、HDD を外さず外付けの機器も使わずに戻せます**([USER_GUIDE](docs/release/USER_GUIDE.md#公式へ戻す)、仕組みは [docs/29](docs/29_return_to_official.md))。残っていないときは [docs/16](docs/16_spi_backup_dlm.md) です。
 > 開発版です。**自己責任**でお使いください。うまくいかないときは、本体背面の **IP Reset ボタンを押したまま電源を入れる**と救援モード(ssh)で起動します。
 
 配布物のビルド手順は `scripts/release/build_dist.sh`、対応ソースの入手方法は [docs/release/GPL_SOURCE_OFFER.md](docs/release/GPL_SOURCE_OFFER.md)、同梱物のライセンスは [docs/release/THIRD_PARTY_NOTICES.md](docs/release/THIRD_PARTY_NOTICES.md) です。

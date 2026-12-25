@@ -7,12 +7,16 @@
 #
 # 仕事(すべて冪等。電源断で止まっても、次の起動で同じ入口から続きをやる):
 #   0. 入力の検査(破壊的な操作の前に全部)。公式 v2.60 の 3 セグメント(sys1 の 33004400/、更新前の控え)の SHA-256、
-#      SPI のバックアップ(sys1 の spi_backup/spi_mtd0.bin)の SHA-256、同梱物の SHA-256。1 つでも違えば、何もせずに止まる
+#      SPI のバックアップ(sys1 の spi_backup/spi_mtd0.bin)の SHA-256、同梱物の SHA-256。1 つでも違えば、何もせずに止まる。
+#      バックアップを使わないとき(SPI_MODE=official)は、バックアップの代わりに、今の SPI の KNL スロット A・RFS の
+#      先頭 64KB 以降が、公式パッケージから導いた内容(同梱の a_rest.bin・rfs_rest.bin)と一致することを確かめる(違えば止まる)
 #   1. p3: XFS を作り直し(公式と同じオプション)、p3init の初期構造(.hai・録画 DB の雛形・空のディレクトリ群)を展開
 #   2. sys1: 公式の v2.60 一式(トップの 00550066/00110022 と、両バンク)を置く。変換の痕跡(boot/ 等)はまだ消さない
 #   3. SPI: 変換が書いた 3 箇所を、バックアップの内容へ戻す。順序は「RFS 先頭 → BKNL(スロット B)→ KNL 先頭(スロット A)」。
 #      A を最後にすることで、途中で電源が切れても、起動できる状態(ローダー/救援、または公式)が残る
-#   4. 書き戻した SPI 全体をバックアップと突き合わせ、一致したら、変換の痕跡を片付けて再起動
+#   4. 書き戻した SPI 全体をバックアップと突き合わせ、一致したら、変換の痕跡を片付けて再起動。
+#      バックアップを使わないとき(SPI_MODE=official)は、書く前の SPI 全体を控えておき、「控え + 3 箇所を導いた内容に置き換えたもの」と
+#      突き合わせる(= 3 箇所以外は 1 バイトも変わっていない)
 #
 # 環境変数(試験用): SYS1_DEV P3_DEV MTD_DEV RET D MTDTOOL TEST(1 のとき: 再起動しない・proc/dev をマウントしない・DHCP しない)
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
@@ -54,6 +58,7 @@ log "start (RET=$RET, SYS1=$SYS1_DEV, P3=$P3_DEV, MTD=$MTD_DEV)"
 
 [ -f "$RET/ARMED" ] || fail "$RET/ARMED が無い(このスクリプトは stage_return_ofw.sh で装填されたときだけ動く)"
 . "$RET/EXPECT" || fail "EXPECT を読めない"
+: "${SPI_MODE:=backup}"
 
 # ---------- 0. 入力の検査(破壊的な操作の前に、全部) ----------
 OFWB="$D/33004400"
@@ -62,16 +67,31 @@ for f in 00110022 00220033 00440055 00550066; do
 done
 got=$(cat "$OFWB/00220033.dlm" "$OFWB/00440055.dlm" "$OFWB/00550066.dlm" | sha256sum | cut -d' ' -f1)
 [ "$got" = "$OFW_PKG_SHA256" ] || fail "公式 v2.60 の控え(33004400/)の SHA-256 が違う: $got"
-BK="$D/spi_backup/spi_mtd0.bin"
-[ -f "$BK" ] || fail "SPI のバックアップ $BK が無い"
-[ "$(stat -c %s "$BK")" = "13631488" ] || fail "SPI のバックアップのサイズが違う"
-[ "$(sha_of "$BK")" = "$BACKUP_SHA256" ] || fail "SPI のバックアップの SHA-256 が違う"
-for f in p3init.tar mtdtool rfs_head.bin b_slot.bin a_head.bin p3patch/manifest p3patch/blob; do
+SPI_FILES=""
+if [ "$SPI_MODE" = official ]; then
+	# バックアップを使わない: 公式パッケージから導いた a_rest・rfs_rest と、今の SPI を突き合わせる(読むだけ)
+	SPI_FILES="a_rest.bin rfs_rest.bin"
+else
+	BK="$D/spi_backup/spi_mtd0.bin"
+	[ -f "$BK" ] || fail "SPI のバックアップ $BK が無い"
+	[ "$(stat -c %s "$BK")" = "13631488" ] || fail "SPI のバックアップのサイズが違う"
+	[ "$(sha_of "$BK")" = "$BACKUP_SHA256" ] || fail "SPI のバックアップの SHA-256 が違う"
+fi
+for f in p3init.tar mtdtool rfs_head.bin b_slot.bin a_head.bin $SPI_FILES p3patch/manifest p3patch/blob; do
 	want=$(grep " $f\$" "$RET/SUMS" | cut -d' ' -f1)
 	[ -n "$want" ] && [ "$(sha_of "$RET/$f")" = "$want" ] || fail "同梱物 $f の SHA-256 が違う"
 done
 [ -e "$MTD_DEV" ] || fail "$MTD_DEV が無い"
 [ -e "$P3_DEV" ] || fail "$P3_DEV が無い"
+if [ "$SPI_MODE" = official ]; then
+	# 今の SPI が、変換直後の想定の状態か(KNL スロット A・RFS の先頭 64KB 以降が公式 v2.60 のまま)。違えば、何も書かずに止まる
+	"$MTDTOOL" dump "$MTD_DEV" 0x110000 "$A_REST_LEN" "$RET/cur_a_rest.bin" >/dev/null || fail "SPI(KNL スロット A)の読み出し"
+	cmp -s "$RET/cur_a_rest.bin" "$RET/a_rest.bin" || fail "今の SPI の KNL スロット A が、公式 v2.60 の本体と一致しない(想定外の SPI。何も書かずに止まる)"
+	"$MTDTOOL" dump "$MTD_DEV" 0x610000 "$RFS_REST_LEN" "$RET/cur_rfs_rest.bin" >/dev/null || fail "SPI(RFS)の読み出し"
+	cmp -s "$RET/cur_rfs_rest.bin" "$RET/rfs_rest.bin" || fail "今の SPI の RFS が、公式 v2.60 の本体と一致しない(想定外の SPI。何も書かずに止まる)"
+	rm -f "$RET/cur_a_rest.bin" "$RET/cur_rfs_rest.bin"
+	log "SPI: バックアップ無し。今の SPI の KNL スロット A・RFS は公式 v2.60 の本体と一致(組み直して戻せる状態)"
+fi
 log "入力の検査 OK"
 
 # ---------- 1. p3(XFS を作り直し、p3init の初期構造を置く) ----------
@@ -123,6 +143,10 @@ fi
 
 # ---------- 3. SPI(RFS 先頭 → BKNL → KNL 先頭の順。A を最後に) ----------
 if ! have_state spi; then
+	if [ "$SPI_MODE" = official ]; then
+		# 書く前の SPI 全体を控える(最後の突き合わせ用。電源断で途中から再開しても、3 箇所は同じ内容で上書きされるので問題ない)
+		"$MTDTOOL" dump "$MTD_DEV" 0x0 0xd00000 "$RET/mtd_before.bin" >/dev/null || fail "SPI 全体の読み出し(書く前の控え)"
+	fi
 	log "spi: RFS 先頭(0x600000)"
 	"$MTDTOOL" flash "$MTD_DEV" 0x600000 "$RET/rfs_head.bin" || fail "RFS 先頭の書き込み"
 	"$MTDTOOL" verify "$MTD_DEV" 0x600000 "$RET/rfs_head.bin" || fail "RFS 先頭の検証"
@@ -137,10 +161,31 @@ else
 	log "spi: 済み(スキップ)"
 fi
 
-# ---------- 4. SPI 全体をバックアップと突き合わせる ----------
+# ---------- 4. SPI 全体を突き合わせる(バックアップ、または「書く前の控え + 導いた 3 箇所」) ----------
 rm -f "$RET/mtd_after.bin"
-"$MTDTOOL" dump "$MTD_DEV" 0x0 0xd00000 "$RET/mtd_after.bin" || fail "SPI の読み出し"
-if cmp "$RET/mtd_after.bin" "$BK"; then
+"$MTDTOOL" dump "$MTD_DEV" 0x0 0xd00000 "$RET/mtd_after.bin" >/dev/null || fail "SPI の読み出し"
+if [ "$SPI_MODE" = official ]; then
+	if [ -f "$RET/mtd_before.bin" ]; then
+		cp "$RET/mtd_before.bin" "$RET/mtd_expect.bin" || fail "期待する SPI の作成"
+		# 64KB 単位: A 先頭=16、B スロット=56(2.5MB)、RFS 先頭=96
+		dd if="$RET/a_head.bin" of="$RET/mtd_expect.bin" bs=65536 seek=16 conv=notrunc 2>>"$LOGF" || fail "期待する SPI の作成(A)"
+		dd if="$RET/b_slot.bin" of="$RET/mtd_expect.bin" bs=65536 seek=56 conv=notrunc 2>>"$LOGF" || fail "期待する SPI の作成(B)"
+		dd if="$RET/rfs_head.bin" of="$RET/mtd_expect.bin" bs=65536 seek=96 conv=notrunc 2>>"$LOGF" || fail "期待する SPI の作成(RFS)"
+		if cmp "$RET/mtd_after.bin" "$RET/mtd_expect.bin"; then
+			log "SPI 全体が、書く前の控え + 導いた 3 箇所と一致(3 箇所以外は変わっていない)"
+		else
+			fail "SPI 全体が期待と一致しない(再起動しない)"
+		fi
+		rm -f "$RET/mtd_expect.bin"
+	else
+		# 書く前の控えが無い(想定外)。3 箇所と、A・RFS の本体だけを確かめる
+		log "書く前の控えが無いので、3 箇所と A・RFS の本体だけを確かめる"
+		"$MTDTOOL" verify "$MTD_DEV" 0x100000 "$RET/a_head.bin" && "$MTDTOOL" verify "$MTD_DEV" 0x110000 "$RET/a_rest.bin" \
+			&& "$MTDTOOL" verify "$MTD_DEV" 0x380000 "$RET/b_slot.bin" && "$MTDTOOL" verify "$MTD_DEV" 0x600000 "$RET/rfs_head.bin" \
+			&& "$MTDTOOL" verify "$MTD_DEV" 0x610000 "$RET/rfs_rest.bin" || fail "SPI の 3 箇所の確認(再起動しない)"
+	fi
+	rm -f "$RET/mtd_before.bin"
+elif cmp "$RET/mtd_after.bin" "$BK"; then
 	log "SPI 全体がバックアップと一致"
 else
 	fail "SPI 全体がバックアップと一致しない(再起動しない)"

@@ -7,7 +7,10 @@
 
 材料(すべて、この nasne のものから作る):
   - 公式 v2.60 一式 : 変換のとき公式の更新が sys1 の 33004400/ に残した「更新前の控え」。公式の v2.60 と SHA-256 が一致するときだけ使う
-  - SPI の中身     : 変換の前に取ったバックアップ(sys1 の spi_backup/spi_mtd0.bin)。変換が書き換えた 3 箇所だけを戻す
+  - SPI の中身     : 変換の前に取ったバックアップ(sys1 の spi_backup/spi_mtd0.bin)。変換が書き換えた 3 箇所だけを戻す。
+                     バックアップが無いときは、--spi-from-official を付けると、公式 v2.60 のパッケージ(sys1 の 33004400/)から
+                     その 3 箇所を組み直す(official_spi.py、docs/29)。今の SPI の A・RFS が、先頭 64KB 以外パッケージと
+                     一致するときだけ書く(戻し側が書く前に確認する)
   - p3 の初期構造   : p3init(.hai・録画 DB の雛形)を、この nasne の個体 ID と HDD の識別から PC で作る
   - p3 の XFS      : 空の XFS を「ファイル上」で mkfs.xfs して作り、書かれた部分だけのパッチにする(p3patch.py)。nasne の実デバイス
                      に直接 mkfs.xfs すると壊れた結果になって失敗する(実機で確認)ので、実デバイスには mkfs しない。
@@ -51,6 +54,8 @@ def main():
     ap.add_argument("--mtdtool", help="RFS 先頭の書き込みを許可した専用ビルドの mtdtool(未指定なら、PC では mipsel-linux-gnu-gcc でビルド、nasne 上では同じ場所の mtdtool-ofwreturn)")
     ap.add_argument("--reboot", action="store_true", help="--arm のあと、そのまま再起動する")
     ap.add_argument("--arm", action="store_true", help="p3 の完了の印を外して、次の起動で戻す処理に落とす")
+    ap.add_argument("--spi-from-official", action="store_true", help="SPI のバックアップを使わず、公式 v2.60 のパッケージ(33004400/)から SPI の 3 箇所を組み直す。"
+                    "バックアップ(sys1 の spi_backup/spi_mtd0.bin)が無いときは、これを付けないと止まる")
     ap.add_argument("--ofw-sha256", default=OFW_V260_SHA256, help="公式 v2.60(KRST3101_0260_SECURE.dlm)の SHA-256")
     a = ap.parse_args()
     h = a.host
@@ -60,19 +65,24 @@ def main():
     try:
         pkg = b"".join(sh(h, f"cat /run/ofwr/s1/33004400/{n}.dlm") for n in ("00220033", "00440055", "00550066"))
         mng = sh(h, "cat /run/ofwr/s1/33004400/00110022.dlm")
-        bk = sh(h, "cat /run/ofwr/s1/spi_backup/spi_mtd0.bin")
+        have_bk = sh(h, "[ -f /run/ofwr/s1/spi_backup/spi_mtd0.bin ] && echo y || echo n").decode().strip() == "y"
+        official_spi_mode = a.spi_from_official
+        if not have_bk and not official_spi_mode:
+            sys.exit("エラー: SPI のバックアップ(sys1 の spi_backup/spi_mtd0.bin)が無い。公式 v2.60 のパッケージ(33004400/)から SPI を組み直して戻すには、"
+                     "--spi-from-official を付けて再実行してください(仕組みは docs/29)。")
+        bk = None if official_spi_mode else sh(h, "cat /run/ofwr/s1/spi_backup/spi_mtd0.bin")
         ident = sh(h, "lsblk -dno MODEL,SERIAL /dev/sda").decode().split()
         model, serial = " ".join(ident[:-1])[:16], ident[-1]
         if sha(pkg) != a.ofw_sha256:
             sys.exit(f"エラー: nasne の 33004400/ は公式 v2.60 ではない(SHA-256 {sha(pkg)})。中止")
-        if len(bk) != 13631488:
+        if bk is not None and len(bk) != 13631488:
             sys.exit("エラー: SPI のバックアップのサイズが違う。中止")
         import dlm_mng
         r = dlm_mng.parse(mng)
         if not r["crc_ok"]:
             sys.exit("エラー: 公式のマネージャ(00110022.dlm)の CRC が合わない")
         chipid = r["chipid"].hex()
-        print(f"公式 v2.60 の控え: OK / 個体ID {chipid} / HDD ATA {model!r} {serial!r} / SPI バックアップ {sha(bk)[:16]}…")
+        print(f"公式 v2.60 の控え: OK / 個体ID {chipid} / HDD ATA {model!r} {serial!r} / " + (f"SPI バックアップ {sha(bk)[:16]}…" if bk is not None else "SPI はバックアップを使わず、公式パッケージから組み直す"))
 
         with tempfile.TemporaryDirectory() as tmp:
             # --- p3init(.hai・録画 DB の雛形・空のディレクトリ群) ---
@@ -132,10 +142,30 @@ def main():
             print(f"p3 のパッチ: {p3size} バイト用 / 操作 {info['ops']} / blob {info['blob_blocks']} ブロック")
             patch = {n: open(os.path.join(pd, n), "rb").read() for n in ("manifest", "blob")}
 
-        pieces = {"rfs_head.bin": bk[0x600000:0x610000], "b_slot.bin": bk[0x380000:0x600000], "a_head.bin": bk[0x100000:0x110000]}
+        if bk is not None:
+            pieces = {"rfs_head.bin": bk[0x600000:0x610000], "b_slot.bin": bk[0x380000:0x600000], "a_head.bin": bk[0x100000:0x110000]}
+        else:
+            import official_spi
+            pieces = official_spi.derive(pkg)       # a_head / rfs_head / b_slot と、確認用の a_rest / rfs_rest
+            # 今の SPI(読むだけ)が、変換直後の想定の状態か: A・RFS の先頭 64KB 以降が、公式 v2.60 のパッケージと一致すること。
+            # 一致しない SPI には書かない(別のカーネルを入れている、別の版から変換した、など)。戻し側でも、書く直前にもう一度確認する
+            cur = sh(h, "cat /dev/mtd0")
+            ar, rr = pieces["a_rest.bin"], pieces["rfs_rest.bin"]
+            if len(cur) != 0xd00000:
+                sys.exit(f"エラー: /dev/mtd0 の読み出しが {len(cur):#x} バイト(0xd00000 のはず)。中止")
+            ok_a = cur[official_spi.A_OFF + official_spi.HEAD:official_spi.A_OFF + official_spi.HEAD + len(ar)] == ar
+            ok_r = cur[official_spi.RFS_OFF + official_spi.HEAD:official_spi.RFS_OFF + official_spi.HEAD + len(rr)] == rr
+            if not (ok_a and ok_r):
+                sys.exit(f"エラー: 今の SPI が想定の状態ではない(KNL スロット A の先頭 64KB 以降が公式 v2.60 と一致: {ok_a}、RFS: {ok_r})。"
+                         "公式のパッケージから組み直して戻せるのは、変換直後の状態だけです。SPI のバックアップがあれば、そちらで戻してください。中止")
+            print("今の SPI: KNL スロット A・RFS の先頭 64KB 以降が公式 v2.60 と一致(組み直して戻せる状態)")
         files = {"p3init.tar": p3tar, "mtdtool": mtdtool, **pieces}
         sums = "".join(f"{sha(v)} {k}\n" for k, v in files.items()) + f"{sha(hai)} 00000000.hai\n" + "".join(f"{sha(v)} p3patch/{k}\n" for k, v in patch.items())
-        expect = (f'OFW_PKG_SHA256="{sha(pkg)}"\nBACKUP_SHA256="{sha(bk)}"\n')
+        if bk is not None:
+            expect = (f'OFW_PKG_SHA256="{sha(pkg)}"\nBACKUP_SHA256="{sha(bk)}"\n')
+        else:
+            expect = (f'OFW_PKG_SHA256="{sha(pkg)}"\nSPI_MODE="official"\n'
+                      f'A_REST_LEN="{len(pieces["a_rest.bin"]):#x}"\nRFS_REST_LEN="{len(pieces["rfs_rest.bin"]):#x}"\n')
 
         print("== sys2 へ材料を置く ==")
         sh(h, "rm -rf /run/ofwr/s2/ret; mkdir -p /run/ofwr/s2/ret")
