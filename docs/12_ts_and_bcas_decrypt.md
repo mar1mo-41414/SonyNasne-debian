@@ -55,9 +55,9 @@
 |---|---|---|
 | `mode`(64bit、`+0xac`/`+0xb0`) | `0x08204141` / `0x80006`(**`SDEV_VIDEO_PASSTHROUGH`**) | `0x08204141` / `0x80002` |
 | `video_type`(`+0xe0`) | 0(変換なし) | 9(H.264へ変換) |
-| 結果 | **元のMPEG-2映像のまま(元画質)** | 8Mbps 720×480 のH.264に変換 |
+| 結果 | **元のMPEG-2映像のまま(元画質)** | 8Mbps の H.264 に変換(解像度は入力に従い、HD の入力では 1440×1080 のインターレースで出る。Issue #33 の実機確認) |
 
-`mode` の下位 `0x08204141` = `SDEV_TS_INPUT | LOCAL_TIME_STAMPS | AUDIO_TS_OUTPUT | AUDIO_XCODE | VIDEO_TS_OUTPUT | VIDEO_XCODE`、上位 `0x80000`=`MULTIPLE_OUTPUT`、`0x2`=`FRPT_DATA_OUT`。
+`mode` の下位 `0x08204141` = `SDEV_TS_INPUT | SDEV_OFFLINE | AUDIO_TS_OUTPUT | AUDIO_XCODE | VIDEO_TS_OUTPUT | VIDEO_XCODE`、上位 `0x80000`=`MULTIPLE_OUTPUT`、`0x2`=`FRPT_DATA_OUT`。(`0x200000` は `SDEV_OFFLINE` で、`SDEV_LOCAL_TIME_STAMPS` は `0x100000`。ドライバのヘッダ `drv_if.h` で確認。Issue #33 の指摘)
 **`nasne-recpt1` は元画質のストリーム1の設定を使う。**
 
 ストリーム1の既定値(`+オフセット`=値): `+0xd4`=1(`output_port`)、`+0xe0`=0、`+0xe4`=`0x1e8480`、`+0xe8`=`0x1e`、`+0xec`=`0x2d0`、`+0xf0`=`0x1e0`、`+0x120`=`0x10000`(`req_size`)、
