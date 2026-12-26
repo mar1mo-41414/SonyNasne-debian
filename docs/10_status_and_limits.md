@@ -62,7 +62,7 @@ HDD 復旧、SPI バックアップ・復元、NV など、公式の起動経路
 | **v1.00なしでのHDD復旧** | 空のHDDから公式 v2.60 だけで起動。HDD登録情報 `.hai` の生成と、p3の初期構造(`p3init`)で、v1.00 を使わずに済む | [docs/04](04_hdd_recovery_guide.md)、[docs/15](15_p3_structure_and_hai.md) |
 | **SPIフラッシュの読み出しバックアップ** | 書き込まず、HDDの `00550066.dlm` 差し替えだけで、nasne自身がSPIを読んでHDDに置く(原本ダンプとKNLスロット以外一致) | [docs/16](16_spi_backup_dlm.md) |
 | **SPIをバックアップへ戻す(`--mode restore`)** | バックアップから KNL / BKNL スロットだけを、違うときだけ書き戻す(消去→書き込み→読み戻し検証→再起動)。実機で、自作カーネル入りのバックアップから書き戻し・検証OK・再起動後に「一致」を確認 | [docs/16](16_spi_backup_dlm.md) |
-| **本体のNVとHDDの食い違い → NVリセット** | 原本のNVと(別に初期化した)HDDの組み合わせで、公式アプリが固まるのを再現。NVを空にすると復旧(公式はNVを作り直す)。`--mode nvreset` の `.dlm`(公式のHDD用)と `nasne-nvreset`(Debian用)で実機確認。`official-once` は、NVとHDDが揃っていれば動く | [docs/16](16_spi_backup_dlm.md)、[docs/04](04_hdd_recovery_guide.md) |
+| **本体のNVとHDDの食い違い → NVリセット** | 原本のNVと(別に初期化した)HDDの組み合わせで、公式アプリが固まるのを再現。NVを空にすると復旧(公式はNVを作り直す)。`--mode nvreset` の `.dlm`(公式のHDD用)と `nasne-nvreset`(Debian用)で実機確認。`official-once` は、NVとHDDが揃っていれば動く。**ただし、NVを空にする(または古いNVを戻す)と、公式は既存の録画を録画として扱わなくなり、使用量から外れる**(観測。仕組みは未解明)。録画を持ち越す換装は、NVの登録表の内蔵HDDのレコードだけを書き換える([docs/30](30_hdd_swap_carry_recordings.md)) | [docs/16](16_spi_backup_dlm.md)、[docs/04](04_hdd_recovery_guide.md)、[docs/30](30_hdd_swap_carry_recordings.md) |
 
 ### できないこと
 

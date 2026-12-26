@@ -62,6 +62,7 @@ SIE(旧SCE)製ネットワークレコーダー **nasne**(CECH-ZNR2J・ZNR1J、C
 | ✅ できる | 【旧】 **公式のHDDの `00550066.dlm` を1ファイル差し替えるだけで、nasne自身がp3にDebianを作り、SPIのカーネルを書き換えて、Debian直起動になる**(実機1台で確認。[docs/13](docs/13_full_setup_from_official_hdd.md)) |
 | ✅ できる | 【OFW】 **SPIフラッシュを「読むだけ」でバックアップ**(書き込まず、公式HDDの `00550066.dlm` を差し替えるだけで、nasne自身が読んでHDDに置く。[docs/16](docs/16_spi_backup_dlm.md)) |
 | ✅ できる | 【OFW】 **本体のNV(SPIの設定領域)を空にして、HDD入れ替え後の「公式が固まる」を復旧**(`--mode nvreset`、`nasne-nvreset`。[docs/16](docs/16_spi_backup_dlm.md)) |
+| ✅ できる | 【OFW】 **HDDを換装して、公式の録画を持ち越す**(PC側 `nasne_hdd_rebuild.py swap` で新HDDを準備し、nasne自身が起動時にNVの登録HDD表を書き換える。**SPIの取り外し・外付けの書き込み器は不要**。登録済みの外付けUSBも保持。実機で通し検証済み、再生もOK。[docs/30](docs/30_hdd_swap_carry_recordings.md)) |
 | ✅ できる | 【OFW】 **SPIのカーネル領域をバックアップへ戻す**(`--mode restore`。公式カーネルへ戻す、試したカーネルを元に戻す。[docs/16](docs/16_spi_backup_dlm.md)) |
 | ✅ できる | 【固定】 約5.5分ごとの自動リセット(基板上MCUのウォッチドッグ)の停止 |
 | ✅ できる | 【固定】 復調IC・RFチューナーICのI2C通信、地デジの選局(ロック・C/N取得) |
@@ -156,6 +157,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
 | [14_newer_debian_kernel_and_distribution](docs/14_newer_debian_kernel_and_distribution.md) | Debian・カーネルを新しくできるか / 成果物を配布してよいか |
 | [27_apt_repository](docs/27_apt_repository.md) | apt リポジトリの方針と、`community` コンポーネントの登録条件 |
 | [28_debian12_distribution](docs/28_debian12_distribution.md) | **Debian 12 配布版(`debian.dlm`)の仕組みと運用**(変換で起きること、チェーンローダー、カーネルの `apt` 更新、救援モード) |
+| [30_hdd_swap_carry_recordings](docs/30_hdd_swap_carry_recordings.md) | **HDD を換装して公式の録画を持ち越す**(`swap` と本体上での NV の登録表の書き換え。NV を空にすると録画が使用量から外れる、の注意) |
 | [release/USER_GUIDE](docs/release/USER_GUIDE.md) | **Debian 12 配布版の手順書**(録画の救出、変換、変換後の設定、公式へ戻す) |
 | [boxster_cmd_table](docs/boxster_cmd_table.md) | ドライバのioctlコマンド番号表 |
 

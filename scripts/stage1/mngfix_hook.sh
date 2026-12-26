@@ -56,6 +56,59 @@
 				echo "p3: XFS をマウントできない(何もしない)"
 			fi
 		fi
+		# --- 3. HDD 換装(録画の持ち越し): 本体の NV(SPI の jffs2)にある「登録 HDD の表」を、いま挿してある HDD に合わせる。
+		#        公式は NV に覚えている HDD と実際の HDD が食い違うと、起動の約 40 秒後に固まる。録画の入った別 HDD へ換装するとき、
+		#        PC の `nasne_hdd_rebuild.py swap` が sys1 に nvswap.request(中身は serial=<新 HDD のシリアル>)を置く。
+		#        いま挿してある HDD のシリアルがそれと一致するときだけ、表の内蔵 HDD のレコード(ほかの登録はそのまま)を書き換え、
+		#        nvswap.done に改名する(1 回だけ)。SPI を取り外す必要はない。書き換え前の 2 ファイルは sys1 の spi_backup/ に残す ---
+		# nvswap_begin
+		if [ -f $D/nvswap.request ]; then
+			NVD=${NVD:-/var/opt/dtvtuner/nv/ffs}
+			HD=${HD:-/dev/sda}
+			want=$(sed -n 's/^serial=//p' $D/nvswap.request | head -n 1)
+			serial=$(hdparm -I $HD 2>/dev/null | awk '/Serial Number/ { print $3 }')
+			model=$(hdparm -I $HD 2>/dev/null | awk -F: '/Model Number/ { sub(/^[ \t]+/, "", $2); print substr($2, 1, 16) }')
+			echo "nvswap: リクエストあり(期待シリアル='$want' 実際のシリアル='$serial' モデル='$model')"
+			if [ -z "$want" ] || [ -z "$serial" ] || [ -z "$model" ]; then
+				echo "nvswap: シリアル/モデルを取れない → 何もしない(リクエストは残す)"
+			elif [ "$want" != "$serial" ]; then
+				echo "nvswap: このリクエストは別の HDD 用 → 何もしない(リクエストは残す)"
+			elif [ ! -f $NVD/10000100 ] || [ ! -f $NVD/20000100 ]; then
+				echo "nvswap: NV の登録表が見つからない(NV が未マウント、または空) → 何もしない(リクエストは残す)"
+				grep -e ffs -e jffs2 /proc/mounts
+				ls -l $NVD
+			else
+				n=1
+				while [ -e $D/spi_backup/nvswap_before_$n ]; do n=$((n+1)); done
+				BK=$D/spi_backup/nvswap_before_$n
+				mkdir -p $BK
+				cp -p $NVD/10000100 $NVD/20000100 $BK/ && echo "nvswap: 書き換え前の登録表を保存: $BK" || echo "nvswap: 保存に失敗"
+				echo "nvswap: 書き換え前の登録表:"
+				for t in 10000100 20000100; do echo " $t"; $MF nvshow $NVD/$t; done
+				ok=1
+				for t in 10000100 20000100; do
+					$MF nvreg $NVD/$t ATA "$model" "$serial"
+					rc=$?
+					echo "nvswap: nvreg $t rc=$rc"
+					case $rc in 0|10) ;; *) ok=0 ;; esac
+				done
+				sync
+				# 書き込み後に読み直して、2 つとも新しい HDD と一致していることを確かめる(一致なら rc=10)
+				for t in 10000100 20000100; do
+					$MF nvreg $NVD/$t ATA "$model" "$serial" > /dev/null 2>&1
+					[ $? -eq 10 ] || ok=0
+				done
+				if [ $ok -eq 1 ]; then
+					echo "nvswap: 完了(NV の登録 HDD を $model / $serial にした)"
+					for t in 10000100 20000100; do echo " $t"; $MF nvshow $NVD/$t; done
+					mv $D/nvswap.request $D/nvswap.done
+					echo "applied $(date 2>/dev/null) serial=$serial model=$model" >> $D/nvswap.done
+				else
+					echo "nvswap: 失敗(リクエストは残す。元の登録表は $BK にある)"
+				fi
+			fi
+		fi
+		# nvswap_end
 		ls -l $D
 	} >> $LOG 2>&1
 	sync

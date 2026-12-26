@@ -20,6 +20,11 @@
  *                                                  p3 直下の 00000000.hai / 00000001.hai(HDD 登録情報、65536B)を作る(scripts/nasne_hai.py の C 移植。
  *                                                  形式は docs/24。空の HDD の p3 初期構造をその場で作るため)
  *   mngfix isblank <パス> <バイト数>                先頭が全てゼロなら 0、そうでなければ 1、読めなければ 2(p3 が未初期化かの判定。od 等が無い環境向け)
+ *   mngfix nvshow <登録表>                          本体のNV(SPIのjffs2)にある「登録HDDの表」(10000100 / 20000100)の中身を表示。読めなければ終了コード 2
+ *   mngfix nvreg <登録表> <ベンダ> <モデル> <シリアル>  登録表の内蔵HDD(hdd0 / xfs)のレコードを、いま挿してあるHDDに書き換える(HDD換装で録画を持ち越すとき。
+ *                                                  docs/30 の登録表の書き換え。他のレコード(外付けUSBの登録など)はそのまま)。
+ *                                                  一時ファイルに書いて rename する(途中で電源が落ちても元のファイルか新しいファイルのどちらか)。
+ *                                                  終了コード 0=書き換えた, 10=すでに一致(何もしない), 2=読めない/CRC不一致, 3=内蔵HDDのレコードが無い, 4=2個以上ある, 5=書けない
  *   mngfix selftest                                自己検査(暗号の往復)
  * libc 不使用の静的バイナリ(公式の 2.6.29 カーネルでも動く。mtdtool と同じ方式)。
  * ビルド: mipsel-linux-gnu-gcc -nostdlib -static -fno-pic -mno-abicalls -mips32r2 -O2 -ffreestanding
@@ -37,6 +42,7 @@ typedef int int32_t;
 #define S_open 4005
 #define S_close 4006
 #define S_rename 4038
+#define S_unlink 4010
 #define S_sync 4036
 #define S_fsync 4118
 static long syscall(long n, long a, long b, long c) {
@@ -326,6 +332,122 @@ static int store(const char *path, const uint8_t pt[PT_SZ])
 	return 0;
 }
 
+
+/* ---- NV の登録HDD表(10000100 / 20000100)。形式: [CRC32(LE)][独自Blowfish-CBC(IV=0)で暗号化した平文]。平文は 1044B のレコードの並び:
+ *      +0 フラグ(u32) +4 名前[256] +0x104 FS[16] +0x114 ベンダ[256] +0x214 モデル[256] +0x314 シリアル[256]。docs/30 ---- */
+#define NV_REC 1044
+#define NV_MAXFILE 16384
+#define NV_O_NAME 4
+#define NV_O_FS 260
+#define NV_O_VENDOR 276
+#define NV_O_MODEL 532
+#define NV_O_SERIAL 788
+
+static int nv_load(const char *path, uint8_t *plain, int *plen)
+{
+	static uint8_t buf[NV_MAXFILE + 8];
+	long fd = syscall(S_open, (long)path, 0, 0), n, got = 0;
+	if (fd < 0) { ws(path); ws(": 開けない\n"); return -1; }
+	while (got < NV_MAXFILE + 1 && (n = syscall(S_read, fd, (long)(buf + got), NV_MAXFILE + 1 - got)) > 0) got += n;
+	syscall(S_close, fd, 0, 0);
+	if (got < 12 || got > NV_MAXFILE || ((got - 4) & 7)) { ws(path); ws(": 登録表のサイズではない\n"); return -1; }
+	chain_decrypt(buf + 4, plain, (int)got - 4);
+	if (crc32_z(plain, (int)got - 4) != rd32(buf)) { ws(path); ws(": CRC 不一致(登録表ではない、または壊れている)\n"); return -1; }
+	*plen = (int)got - 4;
+	return 0;
+}
+
+static int nv_zero(const uint8_t *r, int n) { int i; for (i = 0; i < n; i++) if (r[i]) return 0; return 1; }
+
+/* 内蔵HDDのレコード(フラグ1・名前 hdd0・FS xfs)を探す。見つかった数を返し、最初の位置を *at に */
+static int nv_find(const uint8_t *plain, int plen, int *at)
+{
+	int i, hits = 0;
+	*at = -1;
+	for (i = 0; i + NV_REC <= plen; i += NV_REC) {
+		const uint8_t *r = plain + i;
+		if (rd32(r) == 1 && seq((const char *)r + NV_O_NAME, "hdd0") && seq((const char *)r + NV_O_FS, "xfs")) {
+			if (*at < 0) *at = i;
+			hits++;
+		}
+	}
+	return hits;
+}
+
+static int nv_store(const char *path, const uint8_t *plain, int plen)
+{
+	static uint8_t buf[NV_MAXFILE + 8], back[NV_MAXFILE];
+	static char tmp[512];
+	unsigned long pl = slen(path), i;
+	long fd, w = 0, r;
+	if (pl + 7 > sizeof tmp) return -1;
+	for (i = 0; i < pl; i++) tmp[i] = path[i];
+	tmp[pl] = '.'; tmp[pl + 1] = 'n'; tmp[pl + 2] = 'v'; tmp[pl + 3] = 't'; tmp[pl + 4] = 'm'; tmp[pl + 5] = 'p'; tmp[pl + 6] = 0;
+	wr32(buf, crc32_z(plain, plen));
+	chain_encrypt(plain, buf + 4, plen);
+	chain_decrypt(buf + 4, back, plen);
+	if (mdiff(back, plain, plen)) { ws("内部エラー: 暗号の往復が一致しない\n"); return -1; }
+	fd = syscall(S_open, (long)tmp, 0x100 | 0x200 | 1, 0644);
+	if (fd < 0) { ws("一時ファイルを作れない: "); ws(tmp); ws("\n"); return -1; }
+	while (w < plen + 4) {
+		r = syscall(S_write, fd, (long)(buf + w), plen + 4 - w);
+		if (r <= 0) { ws("書き込み失敗(空き不足など)\n"); syscall(S_close, fd, 0, 0); syscall(S_unlink, (long)tmp, 0, 0); return -1; }
+		w += r;
+	}
+	if (syscall(S_fsync, fd, 0, 0) < 0) { ws("fsync 失敗\n"); syscall(S_close, fd, 0, 0); syscall(S_unlink, (long)tmp, 0, 0); return -1; }
+	syscall(S_close, fd, 0, 0);
+	if (syscall(S_rename, (long)tmp, (long)path, 0) < 0) { ws("rename 失敗\n"); syscall(S_unlink, (long)tmp, 0, 0); return -1; }
+	syscall(S_sync, 0, 0, 0);
+	return 0;
+}
+
+static void nv_field(uint8_t *rec, int off, const char *val)
+{
+	mzero(rec + off, 256);
+	mcopy(rec + off, (const uint8_t *)val, slen(val));
+}
+
+static int nv_cmd(int ac, char **av)
+{
+	static uint8_t plain[NV_MAXFILE];
+	int plen = 0, at, hits, i;
+	if (nv_load(av[2], plain, &plen)) return 2;
+	if (seq(av[1], "nvshow")) {
+		for (i = 0; i + NV_REC <= plen; i += NV_REC) {
+			const uint8_t *r = plain + i;
+			if (nv_zero(r, NV_REC)) continue;
+			ws("  ["); { char d[3] = { '0' + (i / NV_REC) / 10 % 10, '0' + (i / NV_REC) % 10, 0 }; ws(d); }
+			ws("] 名前="); wsq((const char *)r + NV_O_NAME, 256);
+			ws(" FS="); wsq((const char *)r + NV_O_FS, 16);
+			ws(" ベンダ="); wsq((const char *)r + NV_O_VENDOR, 256);
+			ws(" モデル="); wsq((const char *)r + NV_O_MODEL, 256);
+			ws(" シリアル="); wsq((const char *)r + NV_O_SERIAL, 256);
+			ws("\n");
+		}
+		return 0;
+	}
+	/* nvreg */
+	if (ac < 6) return 2;
+	if (slen(av[3]) >= 256 || slen(av[4]) >= 256 || slen(av[5]) >= 256 || !av[3][0] || !av[4][0] || !av[5][0]) { ws("ベンダ・モデル・シリアルは1〜255文字\n"); return 2; }
+	hits = nv_find(plain, plen, &at);
+	if (hits == 0) { ws("内蔵HDD(hdd0 / xfs)のレコードが無い(何もしない)\n"); return 3; }
+	if (hits > 1) { ws("内蔵HDDのレコードが2個以上ある(何もしない)\n"); return 4; }
+	{
+		uint8_t *r = plain + at;
+		if (seq((const char *)r + NV_O_VENDOR, av[3]) && seq((const char *)r + NV_O_MODEL, av[4]) && seq((const char *)r + NV_O_SERIAL, av[5])) {
+			ws("すでに一致(何もしない)\n");
+			return 10;
+		}
+		ws("書き換え前: モデル="); wsq((const char *)r + NV_O_MODEL, 256); ws(" シリアル="); wsq((const char *)r + NV_O_SERIAL, 256); ws("\n");
+		nv_field(r, NV_O_VENDOR, av[3]);
+		nv_field(r, NV_O_MODEL, av[4]);
+		nv_field(r, NV_O_SERIAL, av[5]);
+	}
+	if (nv_store(av[2], plain, plen)) return 5;
+	ws("書き換え後: モデル="); wsq(av[4], 256); ws(" シリアル="); wsq(av[5], 256); ws("\n");
+	return 0;
+}
+
 static int run(int ac, char **av)
 {
 	static const uint8_t PAD[8] = { 0x85, 0xa6, 0xf2, 0x15, 0x44, 0x71, 0xf4, 0xc4 };
@@ -377,6 +499,7 @@ static int run(int ac, char **av)
 		ws("hai 作成: "); ws(p0); ws(" "); ws(p1); ws("\n");
 		return 0;
 	}
+	if (ac >= 3 && (seq(av[1], "nvshow") || (ac >= 6 && seq(av[1], "nvreg")))) return nv_cmd(ac, av);
 	if (ac >= 3 && seq(av[1], "check")) {
 		if (load(av[2], pt)) return 2;
 		show(pt);
@@ -398,7 +521,7 @@ static int run(int ac, char **av)
 		ws("完全版に書き換えた\n");
 		return 0;
 	}
-	ws("使い方: mngfix check|chipid <00110022.dlm> | fix <00110022.dlm> <KNL日付> <RFS日付> | hai <出力dir> <個体ID> <ベンダ> <モデル> <シリアル> | selftest\n");
+	ws("使い方: mngfix check|chipid <00110022.dlm> | fix <00110022.dlm> <KNL日付> <RFS日付> | hai <出力dir> <個体ID> <ベンダ> <モデル> <シリアル> | nvshow <登録表> | nvreg <登録表> <ベンダ> <モデル> <シリアル> | selftest\n");
 	return 2;
 }
 
