@@ -71,7 +71,9 @@ PWR LED は MCU の「表示コード」で決まります([docs/06](06_mcu_watc
 | `nasne_push.py` が「適用段の終了を確認できませんでした」と約 15 分で終わる | 正常のことがある。ssh で入れるまで、nasne の電源を切らない([USER_GUIDE](release/USER_GUIDE.md)) |
 | `apt upgrade` でカーネルを更新したら、起動しない(PWR が緑点滅のまま進まない) | 本体**背面**の IP Reset ボタンを押したまま電源を入れる(救援モード)。ssh して、`sys1` の `/boot/vmlinux.bin.prev` を `/boot/vmlinux.bin` へコピーする。起動できるときは `nasne-kernel-rollback`([docs/28](28_debian12_distribution.md)) |
 | 地デジの受信中に、数分おきに映像・音声が約 800 KB 壊れる(CC エラーは出ない) | Issue #34。修正版のカーネル(v3.0.2 以降)に更新する(`apt-get update && apt-get upgrade`、再起動)([docs/10](10_status_and_limits.md)) |
-| 再起動したが、疎通が戻らない | まれに起きる(原因未解明)。電源を入れ直す(AC を抜き差し。**off と on の間は 8 秒以上**) |
+| 再起動したが、疎通が戻らない | まれに起きる(原因未解明)。電源を入れ直す(AC を抜き差し。**off と on の間は 8 秒以上**)。変換の途中(インストーラの段で、p3 を書いたあとの再起動)で起きた例も 1 件あり、AC の抜き差しで残りが済んで起動した(Issue #42) |
+| 変換(インストーラの段)が進まない・止まった。理由を知りたい | インストーラの段には ssh も LAN へのログ出力も無く、失敗するとその場で止まって待つ。理由は `sys1`(HDD の 1 番目のパーティション)の直下の `.nasne-install-status` に 1 行残るので、IP Reset を押したまま電源を入れる救援モード([docs/28](28_debian12_distribution.md))で入って読む。`p3 holds the official data ... not confirmed` は、消去の承認(`--erase-recordings`)が刻印されていないとき(通常の push は付けないと動かないので、出ない) |
+| `apt upgrade` したのに、新しい版の動きにならない(例: 局ロゴが出ない) | 動いているサービスのプロセスは、更新前の版のまま。`sudo systemctl restart nasne-recpt1-server`(sysvinit 系なら `/etc/init.d/nasne-recpt1-server restart`)を、録画していないときに実行する。確かめるには `ps -eo pid,lstart,args \| grep '[n]asne-recpt1'` でプロセスの起動時刻が更新より後かを見る(Issue #38・#42) |
 
 ## 4. フォールバックと `official-once`
 

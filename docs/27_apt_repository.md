@@ -10,6 +10,8 @@
 
 Debian 12 変換後の nasne には、`main` が最初から設定されています(`/etc/apt/sources.list.d/nasnebian.list`)。
 
+> **更新したあとの注意**: `apt upgrade` はプログラムのファイルを入れ替えるだけで、**すでに動いているサービスは、更新前の版のまま**です。録画していないときに、サービスを再起動してください(たとえば `nasne-recpt1` なら `sudo systemctl restart nasne-recpt1-server`)。再起動し忘れたまま、新しい版の動きを試して合わなかった報告があります(Issue #42)。カーネルは、再起動で切り替わります。
+
 ## コンポーネント
 
 | コンポーネント | 中身 | 保証 |
