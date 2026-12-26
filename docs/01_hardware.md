@@ -16,7 +16,7 @@
 | DRAM | Samsung K4B1G1646G-BCH9 ×4 | DDR3 1Gbit ×4 = **512MB**(513MHz) |
 | ブートフラッシュ | **Spansion S25FL128P**(SPI NOR、16MB、基板リファレンス U44) | U-Boot・カーネル・miniroot・設定を格納 |
 | Ethernet PHY | Realtek RTL8211EG | ギガビットEthernet |
-| MCU | 型番未確認(基板上のマイコン。復調IC・RFチューナーIC・SoC は上の行) | 電源・ウォッチドッグ(I2C)。[docs/06](06_mcu_watchdog.md) |
+| MCU | **Holtek HT68F30**(24 ピン SSOP、基板リファレンス U29。基板の**裏面**、B-CAS カードスロットのすぐ右隣。マーキング `HOLTEK HT68F30`) | 電源・ウォッチドッグ・LED 表示・起床タイマ(I2C)。データシートの端子表で I2C は SDA=PA6(19 番ピン)・SCL=PA7(18 番ピン)が既定の配置で、基板の 1 番ピンの印から数えて該当するピンを特定し、導通の確認でも裏付けた。[docs/06](06_mcu_watchdog.md) |
 | B-CASスロット | フルサイズのB-CASカード | 放送のデスクランブル用カード |
 
 > 初代nasneの分解記事(日経テクノロジー)にも、復調ICとして TC90532XBG、SoCとしてViXS製とある。

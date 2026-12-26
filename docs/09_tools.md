@@ -50,11 +50,17 @@ python3 scripts/dlm_mng.py from-spi <spi.bin> <00550066.dlm> -o out.dlm         
 python3 scripts/dlm_mng.py selftest <00110022.dlm>                                  # decode → build で元とバイト一致するか
 ```
 
-### `nasne_hdd_rebuild.py` — HDD復旧
+### `nasne_hdd_rebuild.py` — HDD復旧・換装
 
 > 層: 【OFW】
 
-[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)。
+[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)/ **`swap`(HDD を換装して、旧HDDの公式の録画を新HDDへ持ち越す。新HDDに自己修復版 `00550066.dlm`・p3の初期構造・旧HDDの録画・`nvswap.request` を作り、起動時に本体が NV の登録HDD表の内蔵HDDのレコードだけを書き換える。SPI の取り外しも外付けの書き込み器も不要。[docs/30](30_hdd_swap_carry_recordings.md))**。
+
+### `ofwreturn/stage_return_ofw.py` — Debian 12 配布版から公式 v2.60 へ戻す
+
+> 層: 【新】→【OFW】
+
+`python3 scripts/ofwreturn/stage_return_ofw.py <nasne の IP> --arm --reboot`(SPI のバックアップが無いときは `--spi-from-official` を付ける。nasne 上で実行するときは IP の代わりに `local`)。HDD も外付けの機器も要らない。手順は [USER_GUIDE](release/USER_GUIDE.md)「公式へ戻す」、仕組みは [docs/29](29_return_to_official.md)。
 
 ### `nasne_hai.py` — HDD登録情報(`.hai`)
 

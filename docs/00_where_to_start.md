@@ -9,14 +9,16 @@
 
 | いまの状況・やりたいこと | まず読む |
 |---|---|
+| **公式ファームのまま、今まで通り録画やテレビ視聴がしたい!**(Debian にはしない) | [§1-I](#i-公式ファームのまま使う録画テレビ視聴) |
 | HDD が壊れた/交換したい。**Debian は要らない**(純正のまま戻したい) | [§1-A](#a-hdd-の復旧純正のまま) |
+| **HDD を大きいものに換装したい。公式の録画は持ち越したい** | [docs/30](30_hdd_swap_carry_recordings.md)([§1-A](#a-hdd-の復旧純正のまま)) |
 | 純正のまま、SPI の中身を**保存だけ**しておきたい(保険) | [§1-B](#b-spi-のバックアップ読むだけ) |
 | nasne で **Debian を動かしたい**(まず試す) | [§1-C](#c-debian-12-配布版linux-612--debian-12開発版) |
 | **とにかく最短で Debian + テレビまで行きたい**(おすすめコース) | [docs/release/USER_GUIDE.md](release/USER_GUIDE.md)(全体像は [README](../README.md) の「まず試すなら」) |
 | 従来版(Linux 2.6.29 + Debian 7)で、**PC でビルドして**導入したい / 自分で 6.12 カーネルをビルドしたい | [§1-D](#d-自分でビルドする従来版-linux-2629--debian-7--612-カーネルの手動ビルド) |
 | **テレビを見たい/録画したい**(Mirakurun・EPGStation・tvheadend・VLC など) | [§1-E](#e-テレビを見る録る) |
 | 状態を監視したい/Samba のファイルサーバーにしたい/自動起床したい | [§1-F](#f-運用の周辺状態ファイル共有起床) |
-| 元に戻したい(純正カーネル・SPI の復元・HDD)/ カーネルを `apt` で更新したい | [§1-G](#g-元に戻す困ったとき) |
+| 元に戻したい(Debian 12 配布版から**公式ファームへ**・純正カーネル・SPI の復元・HDD)/ カーネルを `apt` で更新したい | [§1-G](#g-元に戻す困ったとき) |
 | 自分の環境で動いたか報告したい | [docs/20](20_compatibility_and_reports.md)(`nasne-report`。個体情報は出ない) |
 | 仕組み・解析の中身を知りたい | [§1-H](#h-仕組み解析の中身を知りたい) |
 
@@ -29,8 +31,9 @@
 > 層: 【OFW】
 | したいこと | 手順書 | 前提・注意 |
 |---|---|---|
+| **HDD を換装して、公式の録画を持ち越す**(旧 HDD は読み取りだけ。容量が大きい HDD へ) | [docs/30](30_hdd_swap_carry_recordings.md) | PC で新 HDD を準備する(`nasne_hdd_rebuild.py swap`)。**SPI の取り外し・外付けの書き込み器は不要**(本体が起動時に NV の登録 HDD 表を自分で書き換える)。録画の再生まで実機で確認済み。別の本体の HDD の持ち込みは未検証 |
 | HDD 全損機を、新しい HDD で純正のまま復旧する | [docs/04](04_hdd_recovery_guide.md) | HDD の区画作成とファイルのコピーだけ。SPI の吸い出しも v1.00 も不要(公式 v2.60 で足りる)。他のファーム版数は同ドキュメントの末尾 |
-| HDD を入れ替えたら純正が固まる/起動しない | [docs/16](16_spi_backup_dlm.md) の「本体の NV を空にする」(`--mode nvreset`) | 本体の NV と HDD の食い違いの復旧 |
+| HDD を入れ替えたら純正が固まる/起動しない | [docs/16](16_spi_backup_dlm.md) の「本体の NV を空にする」(`--mode nvreset`) | 本体の NV と HDD の食い違いの復旧。**NV を空にすると、既存の録画が使用量から外れます**(録画ファイルは残ったまま)。録画を持ち越したい換装は、上の `swap`([docs/30](30_hdd_swap_carry_recordings.md)) |
 | p3(録画領域)の初期構造・`.hai` を知りたい | [docs/15](15_p3_structure_and_hai.md) | 復旧の理屈 |
 
 ### B. SPI のバックアップ(読むだけ)
@@ -104,7 +107,8 @@
 |---|---|
 | SPI の KNL を以前のバックアップへ戻す(公式カーネルへ戻す/試したカーネルを戻す) | [docs/16](16_spi_backup_dlm.md)「バックアップへ戻す」(`--mode restore`) |
 | Debian 直起動の機体で SPI の KNL を書き直す | [docs/21](21_troubleshooting.md) §5 |
-| 純正アプリに戻す/一時的に純正を起動する | [docs/13](13_full_setup_from_official_hdd.md)(`nasne-boot-switch`・「公式ファームに戻す」) |
+| **Debian 12 配布版から、公式ファーム(v2.60)へ戻す**(HDD も外付けの機器も要らない。SPI のバックアップが無くても、変換直後の状態なら戻せる) | [USER_GUIDE](release/USER_GUIDE.md)「公式へ戻す」、仕組みは [docs/29](29_return_to_official.md) |
+| (従来版)純正アプリに戻す/一時的に純正を起動する | [docs/13](13_full_setup_from_official_hdd.md)(`nasne-boot-switch`・「公式ファームに戻す」) |
 | 起動しない・LED が点かない・約 5.5 分ごとに再起動する | [docs/21](21_troubleshooting.md)(LED とネットワークの応答から引く表) |
 | 配布版で、カーネルを更新したら起動しない | 救援モード(背面の IP Reset を押したまま電源)で ssh し、`vmlinux.bin.prev` を戻す。または `nasne-kernel-rollback`([docs/28](28_debian12_distribution.md)、[USER_GUIDE](release/USER_GUIDE.md)) |
 | 全く起動しなくなった(SPI が壊れた) | SPI ライタ(CH341A、Raspberry Pi Pico など)で書き戻す([docs/05](05_kernel_and_direct_boot.md) の `flashrom`。バックアップがあること) |
@@ -113,6 +117,16 @@
 
 > 層: 【固定】(一部【OFW】)
 基板・ブートチェーン・ファーム形式: [docs/01](01_hardware.md)・[02](02_boot_chain.md)・[03](03_firmware_format.md)。チューナー: [08](08_tuner_i2c.md)・[07](07_driver_ioctl_bcas.md)・[12](12_ts_and_bcas_decrypt.md)・[boxster_cmd_table](boxster_cmd_table.md)。できる/できない: [10](10_status_and_limits.md)。
+
+### I. 公式ファームのまま使う(録画・テレビ視聴)
+
+> 層: 【OFW】(このリポジトリの Debian 化は要りません)
+| したいこと | 手順書・アプリ | 前提・注意 |
+|---|---|---|
+| **公式ファームの nasne のまま、今まで通り録画予約・録画の再生・テレビ(ライブ)視聴をしたい** | **[torne mobile HomeBrew(HBe)](https://github.com/mar1mo-41414/TorneMobileHomeBrew)**(配布は [Releases](https://github.com/mar1mo-41414/TorneMobileHomeBrew/releases)) | Sony の公式アプリのサポートが終わったあとも、公式ファームの nasne を操作し続けるための、**非公式・個人開発**のクライアントアプリです(iOS / Android / Android TV / Mac / Windows / Linux)。録画予約の一覧・作成・変更・削除(録画先の内蔵 / 外付けの選択を含む)、録画一覧と再生、番組表、ライブ視聴ができます。nasne は公式ファーム(検証は v2.60)のままで足り、**このリポジトリのツールは要りません**。録画の再生・ライブ視聴には DTCP-IP の資格情報が要ります(アプリには同梱されません。詳しくは HBe の README) |
+| 公式ファームの nasne の HDD が壊れた/大きい HDD に換えたい | [§1-A](#a-hdd-の復旧純正のまま) | 録画を持ち越すなら [docs/30](30_hdd_swap_carry_recordings.md) |
+
+> ⚠️ Debian 12 配布版へ変換すると、公式の録画機能(HBe や公式アプリが使うもの)は使えなくなり、HDD の録画も消えます([USER_GUIDE](release/USER_GUIDE.md))。公式のまま使いたいときは、変換しないでください。変換したあとに公式へ戻す手順は [§1-G](#g-元に戻す困ったとき) です。
 
 ## 2. バージョンの選び方
 
@@ -146,6 +160,7 @@ Debian 13 以降は mipsel が公式から外れたので使えません([docs/1
 
 | 入れたいもの | 必要な前提 | 手順書 |
 |---|---|---|
+| 何も入れない(公式のまま、録画・視聴を続ける) | HBe(スマホ・PC のアプリ) | [§1-I](#i-公式ファームのまま使う録画テレビ視聴) |
 | 純正のまま(HDD の復旧だけ) | なし | [docs/04](04_hdd_recovery_guide.md) |
 | Debian(ssh・cron・apt) | SPI のバックアップ。配布版は PC に Python 3 だけ。従来版はビルドする PC | [USER_GUIDE](release/USER_GUIDE.md)(配布版)、[docs/13](13_full_setup_from_official_hdd.md)(従来版) |
 | + 地デジ/BS/CS の配信(`nasne-recpt1`) | Debian 直起動。ウォッチドッグの停止(自動) | [docs/11](11_tv_streaming.md) |

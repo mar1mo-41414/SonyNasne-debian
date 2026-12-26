@@ -35,7 +35,7 @@ SIE(旧SCE)製ネットワークレコーダー **nasne**(CECH-ZNR2J・ZNR1J、C
 「公式ファームで動いている nasne を Debian 化して、テレビの受信まで使いたい」という、いちばん多いコースの全体像です(Debian 12 配布版)。
 
 1. **録画を救出し、SPI のバックアップを取る**(**変換すると HDD の録画は消えます**。バックアップは公式へ戻すときに要ります): [docs/release/USER_GUIDE.md](docs/release/USER_GUIDE.md)、[docs/16](docs/16_spi_backup_dlm.md)
-2. **`debian.dlm` を push ツールで送る**(約 15 分で Debian 12 が起動): [docs/release/USER_GUIDE.md](docs/release/USER_GUIDE.md)
+2. **`debian.dlm` を push ツールで送る**(約 10〜15 分で Debian 12 が起動): [docs/release/USER_GUIDE.md](docs/release/USER_GUIDE.md)
 3. **ssh で入って、`apt-get update && apt-get upgrade && apt-get install nasne-recpt1`**: [docs/release/USER_GUIDE.md](docs/release/USER_GUIDE.md)
 4. **テレビを見る・録る設定をする**: [docs/11](docs/11_tv_streaming.md)(受信・配信)、[contrib/epgstation](contrib/epgstation/README.md)(Mirakurun + EPGStation で予約録画)
 
@@ -72,13 +72,14 @@ SIE(旧SCE)製ネットワークレコーダー **nasne**(CECH-ZNR2J・ZNR1J、C
 | ✅ できる | 【CFW共通】 **状態ページ**(既定で動く。HDDの温度・SMART、メモリ・ディスク、MCU、チューナー。`http://<nasne>:8302/`、JSON、Prometheus。[docs/18](docs/18_status_page.md))。Home Assistant 連携はオプション([contrib/homeassistant](contrib/homeassistant/README.md)) |
 | ✅ できる | 【CFW共通】 **EPGStationで予約録画**(Mirakurun経由。番組表・予約・録画を確認。約4日の連続運用で12本録画。[contrib/epgstation](contrib/epgstation/README.md)) |
 | ✅ できる | 【CFW共通】 **予約に合わせて自動で起床し、録画が終わったら自動で電源オフ**(`nasne-waked`。EPGStationの予約の5分前に起きる。電源オフは任意。[contrib/epgstation](contrib/epgstation/README.md)) |
+| ✅ できる | 【新】 **nasne の中だけで mirakc を動かして予約録画**(apt の `nasne-mirakc`。EPGStation・Mirakurun・Docker は不要。番組表を見て予約録画まで実機で確認。[docs/11](docs/11_tv_streaming.md))、**SIGKILL で止められてもチューナーが詰まらない**(`nasne-recpt1` 1.6 以降) |
 | ✅ できる | 【CFW共通】 **tvheadendで予約録画**(IPTVネットワークにM3Uを登録。20サービス検出・録画を確認。Jellyfinはチャンネル取り込みまで、Kodiは未確認。[contrib/tvheadend](contrib/tvheadend/README.md)) |
 | ✅ できる | 【CFW共通】 **Sambaのファイルサーバー**(オプション。`/data` をSMBで共有。SMB2でログイン・読み書きを確認。[contrib/samba](contrib/samba/README.md)) |
 | ✅ できる(開発版) | 【新】 **公式ファームのまま、Debian 12 へ変換**(`debian.dlm` を公式のアップデート経路で送る。Linux 6.12 LTS + Debian 12。外付けの書き込み器は不要。SPI の KNL スロットにチェーンローダーを入れ、カーネルは HDD から読む。実機で、公式 → Debian 12 の変換を通して確認。[docs/release/USER_GUIDE.md](docs/release/USER_GUIDE.md)、仕組みは [docs/28](docs/28_debian12_distribution.md)) |
 | ✅ できる | 【新】 **カーネルや各ソフトを `apt` で更新**(`nasne-kernel` ほか。カーネルは `sys1` の `/boot/vmlinux.bin` を置き換えるだけで SPI は書かない。前の版へ戻す `nasne-kernel-rollback`、IP Reset ボタンの救援モード。[docs/27](docs/27_apt_repository.md)、[docs/28](docs/28_debian12_distribution.md)) |
 | ✅ できる | 【新】 **6.12 で動くもの**: SATA・Ethernet・MTD・MCU、**地デジの受信と B-CAS 復号(xcode4drv を 6.12 に移植)**、LED・電源ボタン・電源断と起床タイマ・状態ページ、**USB ホスト(USB メモリの ext4/vfat・ホットプラグ・USB マウス)**、スワップ、SysRq。自分でカーネルをビルドする場合は [docs/22](docs/22_new_kernel_612.md)、機能一覧は [docs/23](docs/23_kernel_feature_inventory.md)。**試した結果を [Issue](../../issues/new/choose) で教えてください**(動いた場合も歓迎) |
 | 🟡 他の人の報告 | 【CFW共通】 **BS/CS110 の受信**(`nasne-recpt1` が `BS1`〜`BS23`・`CS2`〜`CS24` を指定できる。他の人の実機で受信できた報告をもとに取り込んだもので、作者の環境では未検証。Linux 6.12 の配布版でも、BS の受信を確認したとの報告がある(Issue #30)。`/scan?all` で BS/CS も一覧化でき、`nasne_mirakurun_conf.py --sat --scan` で Mirakurun の設定を作れる(PR #5)。Mirakurun で使うときのチャンネル名の決まりは [docs/11](docs/11_tv_streaming.md)・[contrib/epgstation](contrib/epgstation/README.md)) |
-| ⚠️ できる(条件つき) | 【CFW共通】 **地デジと BS/CS の同時視聴・同時録画**(`--dual-tuner` で地デジ1番組+BS/CS 1番組。報告者の実電波環境で、旧カーネル・6.12 の両方で成立を確認。同じ系統の2番組は同時にできない。系統ごとの**担当プロセス方式**で動き、衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる問題は、報告者の試験(旧カーネル)で解消を確認して取り込んだ(`nasne-recpt1` 1.2。6.12 での確認はこれから)。既知の問題: 後着セッションの映像・音声の開始が遅れる問題。[docs/11](docs/11_tv_streaming.md)、[Issue #12](https://github.com/mar1mo-41414/SonyNasne-debian/issues/12)) |
+| ⚠️ できる(条件つき) | 【CFW共通】 **地デジと BS/CS の同時視聴・同時録画**(`--dual-tuner` で地デジ1番組+BS/CS 1番組。報告者の実電波環境で、旧カーネル・6.12 の両方で成立を確認。同じ系統の2番組は同時にできない。系統ごとの**担当プロセス方式**で動き、衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる問題は、報告者の試験(旧カーネル)で解消を確認して取り込んだ(`nasne-recpt1` 1.2 以降。6.12 では、作者側で地デジ単独の回帰(ザッピング・長時間受信)を確認済み。**衛星との同時は、報告者の環境での再確認待ち**。作者側は BS を受信できず確かめられない)。既知の問題: 後着セッションの映像・音声の開始が遅れる問題。[docs/11](docs/11_tv_streaming.md)、[Issue #12](https://github.com/mar1mo-41414/SonyNasne-debian/issues/12)) |
 | ✅ できる | 【CFW共通】 **前面LED**(PWR=緑、異常を報告している間だけ赤。REC=チューナー使用中、LAN=ネットワーク確立で点灯のまま。[docs/06](docs/06_mcu_watchdog.md)) |
 | ✅ できる | 【CFW共通】 **電源オフ・起床タイマ・電源ボタン長押しでの停止**(`poweroff` がMCUへ電源断コマンドを送る。長押しで電源オフ。LANからの電源ONは不可で、起床タイマで代替。[docs/06](docs/06_mcu_watchdog.md)) |
 | ❌ できない | 【固定】 UART/JTAGによるデバッグ(基板に未実装) |
@@ -156,6 +157,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
 | [13_full_setup_from_official_hdd](docs/13_full_setup_from_official_hdd.md) | (旧版)**公式HDDの `00550066.dlm` を1ファイル差し替えるだけで、Debian 7 の直起動まで**(SPI書き換えもnasne自身で実行) |
 | [14_newer_debian_kernel_and_distribution](docs/14_newer_debian_kernel_and_distribution.md) | Debian・カーネルを新しくできるか / 成果物を配布してよいか |
 | [27_apt_repository](docs/27_apt_repository.md) | apt リポジトリの方針と、`community` コンポーネントの登録条件 |
+| [29_return_to_official](docs/29_return_to_official.md) | **Debian 12 配布版から公式ファーム(v2.60)へ戻す**(HDD も外付けの機器も不要。SPI のバックアップが無くても、変換直後なら公式のパッケージから組み直して戻せる) |
 | [28_debian12_distribution](docs/28_debian12_distribution.md) | **Debian 12 配布版(`debian.dlm`)の仕組みと運用**(変換で起きること、チェーンローダー、カーネルの `apt` 更新、救援モード) |
 | [30_hdd_swap_carry_recordings](docs/30_hdd_swap_carry_recordings.md) | **HDD を換装して公式の録画を持ち越す**(`swap` と本体上での NV の登録表の書き換え。NV を空にすると録画が使用量から外れる、の注意) |
 | [release/USER_GUIDE](docs/release/USER_GUIDE.md) | **Debian 12 配布版の手順書**(録画の救出、変換、変換後の設定、公式へ戻す) |
@@ -181,7 +183,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
    ├─ build_dlm.py            … .dlm の構築(ヘッダ/CRC)
    ├─ dlm_mng.py              … 00110022.dlm(マネージャ)の解析・生成
    ├─ ofw_tool.py             … 公式ファームパッケージの分解
-   ├─ nasne_hdd_rebuild.py    … HDD復旧用ツール(mkdisk / onepass / phase1 / read-id / final / p3init / verify)
+   ├─ nasne_hdd_rebuild.py    … HDD復旧・換装用ツール(mkdisk / onepass / swap / phase1 / read-id / final / p3init / hai / verify)
    ├─ nasne_hai.py            … HDD登録情報 `.hai` の復号・生成
    ├─ nasne_db.py             … 録画DB(`00000015/*.dat`)の復号・暗号化
    ├─ nasne_setup.py          … 公式ファームから Debian 直起動の `.dlm` までを1コマンドで作る(`check` / `build`)
@@ -192,6 +194,8 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
    ├─ build_debian_rootfs.sh  … Debian wheezy (mipsel) のrootfs作成(旧版)
    ├─ fetch_gpl_sources.sh    … SIE公開のGPLソースの取得
    ├─ kernel_build/           … 自前カーネルのビルド(Docker)と内蔵initramfs
+   ├─ ofwreturn/              … Debian 12 配布版から公式 v2.60 へ戻すツール(`stage_return_ofw.py`。PC からも nasne 上からも実行できる)
+   ├─ mngfix_dlm.py           … 公式 rootfs を「1 回の起動で自己修復する版」にした `00550066.dlm` を作る(HDD 復旧の `onepass`、換装の `swap` が使う)
    ├─ stage1/                 … 公式HDDの00550066.dlm差し替えだけでDebian直起動へ移行するツール一式
    ├─ push/                   … 公式アップデート経路で .dlm を適用する (nasne_push.py とテスト)
    ├─ release/                … 配布物(debian.dlm・vmlinux.bin・bknl.bin・root12.img.gz・.deb)のビルド(build_dist.sh)

@@ -44,6 +44,8 @@ nasne の情報は、**どの前提に依存するか**で、次の 5 つの層�
 | [27 apt リポジトリ](27_apt_repository.md) | 【新】【CFW共通】 | — |
 | [28 Debian 12 配布版(`debian.dlm`)の仕組みと運用](28_debian12_distribution.md) | 【新】 | 導入は【OFW】の更新の仕組みを使う |
 | [25 公式アップデート経路で `.dlm` を適用する](25_official_update_push.md) | 【OFW】 | 配布版の導入が使う仕組み |
+| [29 Debian 12 配布版から公式ファームへ戻す](29_return_to_official.md) | 【新】から【OFW】へ | 戻す処理は公式の更新の仕組み(回復経路)を使う |
+| [30 HDD を換装して公式の録画を持ち越す](30_hdd_swap_carry_recordings.md) | 【OFW】 | PC 側の道具と、公式の起動前に走るフック(SPI の外付けの書き込み器は不要) |
 | [Boxster ioctl のコマンド番号表](boxster_cmd_table.md) | 【固定】 | — |
 
 ## 2. 節ごとの層(混在している文書)

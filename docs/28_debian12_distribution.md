@@ -28,7 +28,7 @@ push ツールは `scripts/push/nasne_push.py` です([docs/25](25_official_upda
    - p3 に、apt の設定(リポジトリの URL と公開鍵)と、root の ssh 公開鍵を置き、最後に完了の印(`/etc/nasne-rootfs-ready`)を置く。
    - 変換の完了を `sys1` に記録して、再起動する。
 
-実機での所要時間は、送信から ssh できるまで約 14 分でした。
+実機での所要時間は、送信から ssh できるまで約 10〜14 分でした(2 台の実測)。
 
 ## 3. 変換後の起動のしくみ
 

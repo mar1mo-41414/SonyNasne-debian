@@ -33,6 +33,7 @@
 
 | 項目 | 状況 |
 |---|---|
+| 250GB(2.5インチSATA、東芝 MK2575GSX) | ✅ 公式での録画、`mkdisk`・`swap` の換装元、Debian 12 への変換と公式へ戻す(2 台目の本体) |
 | 320GB(2.5インチSATA、Hitachi) | ✅ 復旧(`mkdisk`→`final`→`p3init`)、公式での録画、`embed` の `.dlm` でDebian、SPIバックアップ・復元 |
 | 500GB | ✅ 復旧・Debian直起動(2台) |
 | 1TB | ✅ Debian直起動(p3をext3にして直接)/ 🟡 HGST HTS541010B9E380 でも Debian 直起動の報告あり |
@@ -40,7 +41,8 @@
 | 2TB 以上 | ❓(XFSの `agcount` は容量で変える。[docs/04](04_hdd_recovery_guide.md)) |
 | 別のメーカー(WD・Seagate・Toshiba など) | 🟡 **Seagate ST1000LM035(1TB)で、Debian 直起動・地デジ・Mirakurun / EPGStation まで動いた報告あり**(Issue #7)。ほかのメーカー・型番は❓: **`.hai`(HDD登録情報)が、型番とシリアルの先頭を使う**ので、型番の長さや書式が違うと合わない可能性 |
 | 500GB(東芝 MQ01ABF050)で、`mkdisk`→`phase1`→(`p3init` が拒否→`mkdisk --p3-only`)→`final`→`p3init`→(NV食い違い→`nvreset`)→公式 v2.60 起動(HDD登録済み) | ✅ 実機の通しで確認(別の人の報告と同じ症状を再現して、手順を修正) |
-| SMR のHDD、USB外付けHDD | ❓ |
+| USB 外付け(公式で登録した SSD 256GB、vfat) | ✅ 公式での登録、HDD 換装後も登録が残る([docs/30](30_hdd_swap_carry_recordings.md))。❓ 外付けにある録画の持ち越しは未検証 |
+| SMR のHDD | ❓ |
 
 ## 3. 機能(作者の環境での状況)
 
@@ -52,6 +54,8 @@
 | 【新】 新しいカーネル(6.12)の機能(SPI からの単独起動、地デジ・LED・電源・USB・スワップ) | ✅(作者の機体。BS/CS は作者の環境では未検証) | [docs/22](22_new_kernel_612.md) |
 | 【新】 6.12 での地デジ連続録画(1 本、4 時間、負荷つき) | ✅(作者の機体。**この試験は、Issue #34 の破損(開始コードの欠落。CC は乱れない)を検出できない方法だった**。修正後の検査は [docs/10](10_status_and_limits.md)。映像・音声・PCR に欠落なし、TEI・スクランブル 0。EIT の起動時の欠落とデータ放送の CC 1 件あり。巡回が加わる条件・数日規模は未確認) | [docs/22 §9](22_new_kernel_612.md#9-連続録画の安定性地デジ1本4時間2026-10-27作者の1台) |
 | 【OFW】 SPIの復元(`--mode restore`) | ✅ | [docs/16](16_spi_backup_dlm.md) |
+| 【OFW】 **HDD を換装して公式の録画を持ち越す**(`swap`+起動時の NV の登録 HDD 表の書き換え) | ✅ 実機 2 台(SPI 外付け化の個体と、未改造の個体)。250GB → 500GB を含む。録画の一覧の一致と再生(torne mobile・HBe)を確認。登録済みの外付け USB の登録も残った。❓ 別の本体の HDD の持ち込み・小さい側への換装 | [docs/30](30_hdd_swap_carry_recordings.md) |
+| 【新】 **Debian 12 → 公式 v2.60 へ戻す**(HDD も外付けの機器も不要。`--spi-from-official` で SPI のバックアップ無しも) | ✅ 実機 2 台(SPI 外付け化の個体と、未改造の個体)。戻したあとの再変換も確認 | [docs/29](29_return_to_official.md)、[USER_GUIDE](release/USER_GUIDE.md) |
 | 【旧】 Debian直起動(`embed`・`image`) | ✅ / 🟡 別の人の報告あり(公式で稼働していたHDDの `00550066.dlm` を上書きして成功) | [docs/13](13_full_setup_from_official_hdd.md) |
 | 【旧】 Debian直起動(`embed`・`format`、`p3` モード) | ✅ | 同上 |
 | 【旧】 公式アプリを1回だけ起動(`official-once`) | ✅ 1TB の `embed`・`image` 構成でも確認(予約 → 公式が `0260` → 電源を入れ直すと Debian に戻り、印は消費)。NVとHDDが揃っていれば動く(食い違うと固まる→NVを空にして復旧) | [docs/13](13_full_setup_from_official_hdd.md)、[docs/04](04_hdd_recovery_guide.md) |
@@ -63,7 +67,7 @@
 | 【CFW共通】 前面LED(REC・LAN・PWR) | ✅ REC=チューナー使用中、LAN=ネットワーク確立で点灯のまま、PWR=緑(異常を報告している間だけ赤。保留セクタなどは「急増」だけ異常扱い) | [docs/06](06_mcu_watchdog.md) |
 | 【CFW共通】 EPGStation の予約に合わせた起床・自動電源オフ | ✅ 予約の5分前に自動で起床 → 予約どおり録画 → 使われなくなったら自動で電源オフ(任意) | [docs/06](06_mcu_watchdog.md)、[contrib/epgstation](../contrib/epgstation/README.md) |
 | 【CFW共通】 BS/CS | 🟡 **BS は受信できたとの報告あり**(`nasne_recpt1.c` に、復調ICのレジスタ `0x8F`/`0x90` へ TSID を書くスロット選択と、BS全スロットの TSID 表を足して、BS全局を分離・受信。Mirakurun / EPGStation で EPG・同時利用まで確認、とのこと)。**`nasne-recpt1` に取り込み済み**(`BS1`〜`BS23`・`CS2`〜`CS24` を指定できる。[docs/11](11_tv_streaming.md))。作者側では検証できません。**CS110 も受信できたとの報告**。**投稿者の環境で、`/scan?all`(PR #5。BS/CS の自律スキャン)により地デジ33・BS45・CS54の計132サービスを収集し、Mirakurun + EPGStation で視聴と番組表の取得を確認**したとの報告。Mirakurun では、チャンネル名はサービスごとに一意(`27_56360`・`BS15_0_101`・`CS16_333`)にし、サービス指定は `commandVars` に分ける(`?` を含めると API が 404。[docs/11](11_tv_streaming.md)。`nasne_mirakurun_conf.py --sat --scan` で自動生成、Mirakurun 自身のスキャン結果は `--fix-sat` で直せる)。スキャン一覧に BS7・BS17 が無いのは意図的(nasne は 2K の ISDB-S 右旋専用チューナーで、電波の無い枠のタイムアウト待ちを避けるため、放送のある BS1/3/5/9/11/13/15/19/21/23 の 10 トランスポンダに絞っている、PR #5 の投稿者による説明)。アンテナへの給電は、制御箇所を確定し、`nasne-recpt1` 1.3 の `--bs-power`(既定 OFF)で入れられる(電圧の実測まで。給電を入れた受信は未検証。[docs/11](11_tv_streaming.md))。手順は [docs/08](08_tuner_i2c.md)。作者の環境は、建物にケーブル局の BS/CS 配信が無いことを確認(信号が来ていない) | [docs/08](08_tuner_i2c.md) |
-| 【CFW共通】 地デジ+BS/CS の同時視聴・同時録画(`--dual-tuner`) | 🟡 報告者の実電波環境で成立を確認(旧カーネルと 6.12。同時視聴、EPGStation での同時予約録画で drop 0)。担当プロセス方式で動き、衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる問題は、報告者の試験(旧カーネル)で解消を確認して取り込んだ(`nasne-recpt1` 1.2。6.12 での確認はこれから)。既知の問題: 後着セッションの映像・音声の開始が遅れる問題。同じ系統の2番組は同時にできない | [docs/11](11_tv_streaming.md) |
+| 【CFW共通】 地デジ+BS/CS の同時視聴・同時録画(`--dual-tuner`) | 🟡 報告者の実電波環境で成立を確認(旧カーネルと 6.12。同時視聴、EPGStation での同時予約録画で drop 0)。担当プロセス方式で動き、衛星の受信中に地デジを短い間隔で切り替えると担当が D 状態になる問題は、報告者の試験(旧カーネル)で解消を確認して取り込んだ(`nasne-recpt1` 1.2 以降)。6.12 では、作者側で地デジ単独の回帰(ザッピング・長時間受信)を確認済みで、衛星との同時は報告者の環境での再確認待ち(作者側は BS を受信できず確かめられない)。既知の問題: 後着セッションの映像・音声の開始が遅れる問題。同じ系統の2番組は同時にできない | [docs/11](11_tv_streaming.md) |
 | 【CFW共通】(旧で確認) 数日の連続運用 | ✅ 約4日(EPGStation の予約録画12本、計約45GB)。録画は全部、予約どおりの長さ(30分・35分・約2時間)で、デマックスの最後まで読めた。HDD の温度は28〜47℃。Home Assistant と Prometheus での監視も実機で確認 | [docs/11](11_tv_streaming.md)、[docs/18](18_status_page.md) |
 
 ## 4. ビルドするPC
