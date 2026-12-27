@@ -46,6 +46,7 @@
 5b. **PSI ストリームの読みに `recv_pt(1)` を毎周回呼ばない**。xcode4drv 1.2 以降、`timeout=1` の読み取りは即戻らず約 28ms 待つ(`Insert_Ioctl_Into_Timer_Queue()` の判定変更のため)。毎周回呼ぶと配信が約 17Mbps で頭打ちになる(Issue #36)。`nasne-recpt1` 1.5 は 250ms 間隔(`PSI_POLL_MS`)。
 5c. **コマンドライン実行(recpt1 互換)は見張り役+作業役の 2 プロセスにして、ストリームを持つのは作業役**(`supervise()`、1.6)。mirakc などは SIGKILL でコマンドを止めるが、SIGKILL では何も後始末できず、ドライバは fd を閉じてもファーム側のストリームを閉じないので、残ると次の起動で全チャンネルが受信できなくなる(再起動でしか戻らない)。見張り役だけが殺されたときは、作業役が `PR_SET_PDEATHSIG` で自分で閉じる。両方が殺された場合に備え、開いているストリームを `/tmp/nasne-recpt1-streams-*` に記録し、次の起動が書き手の死を確認して閉じる。この機構を壊さない(`--no-supervise` は試験用)。
 5d. **受信の試験の出力先を `/tmp` にしない**。`/tmp` は 64MB のメモリ上の領域で、3 秒の受信(約 4.5MB)を回ごとに別名で十数回書くと満杯になる。1.6 までは書き込みに失敗しても無言で取得 0 バイト・終了コード 0 になり、機体が詰まったように見えた(1.6.1 で「出力先に書き込めません」+終了コード 1)。取得 0 バイトで機体を疑う前に、`df /tmp` を見る。
+5e. **復号ストリーム(`OPEN_SECUREDTS`)は、開く時点の PMT の音声 PID だけを通す**。受信中の PMT 監視(`pmt_watch_feed`)と、開き直し(`reopen_audio`、`open_secured` は GENERIC・ACTIVATE を触らない後半)を外さない・PSI ストリームの読みを減らさない(1.6.2、docs/11)。開き直しの間は映像・音声が約 1 秒途切れるのが仕様。PMT まわりを触ったら `scripts/test_recpt1_pmtwatch.sh` に加えて、**実際の境目**(`scripts/ts_audio_check.py eit` で音声が増える番組を探し、前後を受信して `audio` で見る)で確かめる。EIT の音声数と PMT は一致するとは限らない。
 6. **tar を `/` に展開しない**(Debian 12 は usrmerge で `/lib → usr/lib`。展開で `/lib` が実ディレクトリに置き換わり ld.so が消えて全滅した)。ファイルは個別に scp/cp する。
 7. **NV(不揮発領域)と HDD の食い違い**: 原本 NV に別 HDD を付けると公式 FW が固まる。Debian 機に `nvreset` dlm を使わない(docs/16)。HDD の扱いは docs/03、docs/04、docs/13 を確認し、取り違えない。**SMART が悪い HDD で実験を続けない**。
 8. **`git reset --hard`、強制 push、履歴の書き換え、ブランチ削除**は、失われるものを説明して、確認を取ってから。

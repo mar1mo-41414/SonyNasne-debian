@@ -393,6 +393,27 @@ static unsigned char sec_buf[MAX_SEC][1100]; static unsigned long sec_have[MAX_S
 struct svc { unsigned long pn, pmt, pcr, ecm, vpid, vst; unsigned long apid[MAX_AUDIO], ast[MAX_AUDIO]; int num_audio; int ok, seg1; unsigned long es[16]; int nes; };      /* seg1: ワンセグ(PMTのPIDが0x1FC8〜0x1FCF)。スクランブルされておらず ECM も無い。SECUREDTS を開くと RECV が rv=0x2f で失敗する(旧ドライバでは固まった)ため、復号ストリームを使わず PSI ストリームから直接出す。es: PMT の全 ES の PID */
 static struct svc svcs[MAX_SEC]; static int nsvc;
 
+/* PMT(完全なセクション s、長さ ln = section_length + 3)から、PCR・ECM・映像・音声・全 ES の PID を o に取り出す。
+ * discover(最初の選局)と、受信中の PMT 監視(pmt_watch_feed)で共通。壊れたセクション(長さの食い違い)は、音声 0 本として返す。 */
+static void parse_pmt(const unsigned char *s, unsigned long ln, struct svc *o) {
+    unsigned long pil, e;
+    o->ecm = 0; o->vpid = 0; o->vst = 0; o->nes = 0; o->num_audio = 0;
+    if (ln < 16) return;
+    o->pcr = ((s[8] & 0x1f) << 8) | s[9]; pil = ((s[10] & 0xf) << 8) | s[11];
+    if (12 + pil + 4 > ln) return;
+    for (e = 12; e + 2 <= 12 + pil; e += 2 + s[e + 1]) if (s[e] == 9 && ((s[e + 2] << 8) | s[e + 3]) == 5) o->ecm = ((s[e + 4] & 0x1f) << 8) | s[e + 5];
+    for (e = 12 + pil; e + 5 <= ln - 4; e += 5 + (((s[e + 3] & 0xf) << 8) | s[e + 4])) {
+        unsigned long st = s[e], ep = ((s[e + 1] & 0x1f) << 8) | s[e + 2];
+        if (o->nes < 16) o->es[o->nes++] = ep;
+        if ((st == 0x02 || st == 0x1b) && !o->vpid) { o->vpid = ep; o->vst = st; }
+        if ((st == 0x0f || st == 0x11) && o->num_audio < MAX_AUDIO) {
+            o->apid[o->num_audio] = ep;
+            o->ast[o->num_audio] = st;
+            o->num_audio++;
+        }
+    }
+}
+
 static void feed(const unsigned char *q) {
     unsigned long pid = ((q[1] & 0x1f) << 8) | q[2], af = (q[3] >> 4) & 3, i; const unsigned char *pl; unsigned long pln;
     if (!(af & 1)) return;
@@ -438,23 +459,11 @@ static int discover(unsigned long want_sid, unsigned long tmo_ms) {
         if (pat_done) {
             int all = 1;
             for (i = 0; i < (unsigned long)nsvc; i++) {
-                unsigned char *s; unsigned long ln, pil, e;
+                unsigned char *s; unsigned long ln;
                 if (svcs[i].ok) continue;
                 if (!sec_complete(i + 1)) { all = 0; continue; }
                 s = sec_buf[i + 1]; ln = (((s[1] & 0xf) << 8) | s[2]) + 3;
-                svcs[i].pcr = ((s[8] & 0x1f) << 8) | s[9]; pil = ((s[10] & 0xf) << 8) | s[11]; svcs[i].ecm = 0; svcs[i].vpid = 0; svcs[i].nes = 0;
-                svcs[i].num_audio = 0;
-                for (e = 12; e + 2 <= 12 + pil; e += 2 + s[e + 1]) if (s[e] == 9 && ((s[e + 2] << 8) | s[e + 3]) == 5) svcs[i].ecm = ((s[e + 4] & 0x1f) << 8) | s[e + 5];
-                for (e = 12 + pil; e + 5 <= ln - 4; e += 5 + (((s[e + 3] & 0xf) << 8) | s[e + 4])) {
-                    unsigned long st = s[e], ep = ((s[e + 1] & 0x1f) << 8) | s[e + 2];
-                    if (svcs[i].nes < 16) svcs[i].es[svcs[i].nes++] = ep;
-                    if ((st == 0x02 || st == 0x1b) && !svcs[i].vpid) { svcs[i].vpid = ep; svcs[i].vst = st; }
-                    if ((st == 0x0f || st == 0x11) && svcs[i].num_audio < MAX_AUDIO) {
-                        svcs[i].apid[svcs[i].num_audio] = ep;
-                        svcs[i].ast[svcs[i].num_audio] = st;
-                        svcs[i].num_audio++;
-                    }
-                }
+                parse_pmt(s, ln, &svcs[i]);
                 svcs[i].ok = 1;
                 if (want_sid && svcs[i].pn == want_sid && svcs[i].vpid && svcs[i].num_audio) return (int)i;
             }
@@ -467,6 +476,57 @@ static int discover(unsigned long want_sid, unsigned long tmo_ms) {
     /* 時間切れ: 取れた範囲で選ぶ */
     for (i = 0; i < (unsigned long)nsvc; i++) if (svcs[i].ok && svcs[i].vpid && svcs[i].num_audio && (want_sid ? svcs[i].pn == want_sid : !svcs[i].seg1)) return (int)i;
     return -1;
+}
+
+/* ---- 受信中の PMT 監視(開いたあとに音声が増える番組で、増えた音声を出し続ける) ----
+ * 復号ストリーム(OPEN_SECUREDTS)は、開く時点の PMT から決めた音声 PID だけを通す。受信したまま番組の境目をまたいで音声が
+ * 1 本 → 2 本(解説・副音声つき)に増えても、開き直さない限り、増えた音声は出ない(出力の PMT だけが 2 本に更新される)。
+ * mirakc などは番組の開始より前にチューナーを開くので、前の番組が音声 1 本・録る番組が 2 本、という予約録画で必ず起きる(Issue #33)。
+ * そこで、PSI ストリームから自分のサービスの PMT を読み続け、まだ開いていない音声 PID が現れたら、復号ストリームだけを開き直す
+ * (GENERIC・B-CAS の ACTIVATE はそのまま)。音声が減る・同じ組のままの PMT では何もしない(存在しない PID を開いても支障は無い)。 */
+static unsigned long crc32_mpeg(const unsigned char *d, unsigned long n);
+static unsigned long opened_apid[MAX_AUDIO]; static int opened_na;		/* いま復号ストリームで開いている音声 PID */
+static unsigned char pw_buf[1100]; static unsigned long pw_have, pw_crc; static int pw_have_crc;	/* PMT セクションの組み立て / 最後に評価した PMT の CRC */
+static struct svc pw_new;								/* 最後に評価した PMT の内容 */
+/* PMT n に、開いていない音声 PID があれば 1 */
+static int pmt_audio_new(const struct svc *n) {
+    int j, a;
+    for (j = 0; j < n->num_audio; j++) {
+        for (a = 0; a < opened_na; a++) if (opened_apid[a] == n->apid[j]) break;
+        if (a == opened_na) return 1;
+    }
+    return 0;
+}
+static void pmt_watch_reset(void) { pw_have = 0; pw_have_crc = 0; }
+/* PSI ストリームの TS パケット q(188 バイト)を渡す。自分のサービスの PMT が 1 つ完成し(CRC 一致)、前回と内容が違い、
+ * 開いていない音声 PID があれば 1 を返す(内容は pw_new)。それ以外は 0。 */
+static int pmt_watch_feed(const unsigned char *q, const struct svc *s) {
+    unsigned long pid = ((q[1] & 0x1f) << 8) | q[2], af = (q[3] >> 4) & 3, pln, ln, crc, k; const unsigned char *pl;
+    if (q[0] != 0x47 || pid != s->pmt || (q[1] & 0x80) || (q[3] & 0xc0) || !(af & 1)) return 0;
+    pl = q + 4; pln = 184;
+    if (af & 2) { if (q[4] > 183) return 0; pl = q + 5 + q[4]; pln = 183 - q[4]; }
+    if (q[1] & 0x40) {									/* セクションの先頭 */
+        unsigned long ptr = pl[0];
+        if (pln < 1 || ptr + 1 > pln) { pw_have = 0; return 0; }
+        pl += 1 + ptr; pln -= 1 + ptr;
+        for (k = 0; k < pln; k++) pw_buf[k] = pl[k];
+        pw_have = pln;
+    } else if (pw_have && pw_have + pln <= sizeof(pw_buf)) {				/* 続き */
+        for (k = 0; k < pln; k++) pw_buf[pw_have + k] = pl[k];
+        pw_have += pln;
+    } else return 0;
+    if (pw_have < 3) return 0;
+    ln = (((pw_buf[1] & 0xf) << 8) | pw_buf[2]) + 3;
+    if (ln < 16 || ln > sizeof(pw_buf)) { pw_have = 0; return 0; }
+    if (pw_have < ln) return 0;
+    pw_have = 0;
+    if (pw_buf[0] != 0x02 || !(pw_buf[5] & 1) || (((unsigned long)pw_buf[3] << 8) | pw_buf[4]) != s->pn) return 0;		/* PMT・現在有効・自分のサービス */
+    crc = crc32_mpeg(pw_buf, ln - 4);
+    if (crc != (((unsigned long)pw_buf[ln - 4] << 24) | ((unsigned long)pw_buf[ln - 3] << 16) | ((unsigned long)pw_buf[ln - 2] << 8) | pw_buf[ln - 1])) return 0;
+    if (pw_have_crc && crc == pw_crc) return 0;						/* 前回と同じ PMT(PMT は繰り返し届く) */
+    pw_crc = crc; pw_have_crc = 1;
+    parse_pmt(pw_buf, ln, &pw_new);
+    return pmt_audio_new(&pw_new);
 }
 
 static void set(unsigned long off, unsigned long v) { ob_sec[off / 4] = v; }
@@ -669,6 +729,7 @@ static int sg_other_av_ok(int is_sat) {	/* もう一方の系統が、同じ世�
     n = sys3(SYS_read, f, (long)v, sizeof(v)); sys3(SYS_close, f, 0, 0);
     return n == sizeof(v) && now_ms() - v[0] < 2000 && v[1] == sg_no;
 }
+static int open_secured(struct svc *s, int is_sat, int allow_regen);
 static int open_streams_inner(struct svc *s, int is_sat) {
     unsigned long rv, i; int tries;
     /* B-CAS ジェネリックストリーム */
@@ -677,7 +738,7 @@ static int open_streams_inner(struct svc *s, int is_sat) {
         sg_using = 1; h_g0 = sg_h0; h_g1 = sg_h1; owner_has_g = 0;
         lgx("open_streams: single shared GENERIC (parent), skip ACTIVATE", h_g0);
         if (!logv) err("共有の GENERIC を使う(ACTIVATE しない)\n");
-        goto activated;
+        return open_secured(s, is_sat, 1);
     }
     if (owner_keep_g && owner_has_g) {
         lgx("open_streams: GENERIC reuse by owner", h_g0);	/* 段階2: 開き直さず、保持中の GENERIC に対して ACTIVATE から入る */
@@ -709,7 +770,12 @@ static int open_streams_inner(struct svc *s, int is_sat) {
         if (rb[0x130 / 4] & 0x400) { i = 1; break; }
     }
     if (!i) err("警告: B-CAS活性化イベントを確認できないまま続行\n");
-activated: ;
+    return open_secured(s, is_sat, 1);
+}
+/* 復号ストリーム(OPEN_SECUREDTS)だけを開く(GENERIC・ACTIVATE は済んでいる前提)。open_streams_inner の後半。
+ * allow_regen=0: 失敗しても共有の GENERIC の作り直しを頼まない(受信中の音声の組の変更で開き直すとき。作り直すと他方の系統まで止まる) */
+static int open_secured(struct svc *s, int is_sat, int allow_regen) {
+    unsigned long rv;
     /* 復号ストリーム: 純正の既定値(映像パススルー設定)+番組ごとのPID */
     int na = s->num_audio > 0 ? s->num_audio : 1;
     int a;
@@ -742,12 +808,13 @@ activated: ;
     rv = ioc(ob_sec, 0x9ec, 0x30, 2000);
     lgx("open_streams SECUREDTS rv", rv);
     if (rv != 1) { err("復号ストリーム(OPEN_SECUREDTS)を開けない rv="); errhex(rv); err("\n");
-        if (sg_using && !sg_regen_tried) { sg_regen_tried = 1;
+        if (allow_regen && sg_using && !sg_regen_tried) { sg_regen_tried = 1;
             if (dual_mode && other_band_busy(is_sat)) err("もう一方の系統が受信中なので、共有の GENERIC を作り直さない\n");     /* 受信中の ACTIVATE を避ける */
             else if (sg_regen("OPEN_SECUREDTS")) return open_streams_inner(s, is_sat); }
         return -1;
     }
     h_sec0 = ob_sec[0xa4 / 4]; h_sec1 = ob_sec[0xa8 / 4];
+    opened_na = na; for (a = 0; a < na; a++) opened_apid[a] = s->apid[a];		/* 受信中の PMT 監視(pmt_watch_feed)が、開いていない音声 PID を見分けるため */
     jn_sync();
     return 0;
 }
@@ -1138,11 +1205,34 @@ static void send_headers(int sock) {
     sys3(4004, sock, (long)h, slen(h));
 }
 
+/* 受信中に PMT の音声の組が変わった(開いていない音声 PID が出た。pmt_watch_feed)とき、復号ストリームだけを閉じて、新しい PMT の
+ * 内容で開き直す。GENERIC・ACTIVATE は触らない。閉じてから映像・音声が再開するまで(ECM → 鍵の取得待ち)は出力が途切れる。
+ * 戻り値 0=成功、-1=開き直せなかった(受信を終える)。 */
+static int reopen_audio(struct svc *s, int is_sat) {
+    int j, tries;
+    lgx("audio set changed: reopen secured stream, new num_audio", (unsigned long)pw_new.num_audio);
+    for (j = 0; j < pw_new.num_audio; j++) lgx("audio set changed: apid", pw_new.apid[j]);
+    for (j = 0; j < pw_new.num_audio; j++) { s->apid[j] = pw_new.apid[j]; s->ast[j] = pw_new.ast[j]; }
+    s->num_audio = pw_new.num_audio;
+    if (pw_new.vpid) { if (pw_new.vpid != s->vpid) lgx("audio set changed: video PID also changed", pw_new.vpid); s->vpid = pw_new.vpid; s->vst = pw_new.vst; s->pcr = pw_new.pcr; }
+    if (pw_new.ecm) { if (pw_new.ecm != s->ecm) lgx("audio set changed: ECM PID also changed", pw_new.ecm); s->ecm = pw_new.ecm; }
+    bcas_lock();			/* 最初に開くときと同じく、もう一方の系統の開始(ACTIVATE)と B-CAS カードを取り合わない。最初の映像・音声が戻るまで持つ */
+    clr(tb, 0xb4 / 4 + 2); tb[0xa4 / 4] = h_sec0; tb[0xa8 / 4] = h_sec1; ioc(tb, 0xb4, 0x11, 5000);
+    h_sec0 = h_sec1 = 0; prev_sec = 0xff; jn_sync();
+    for (tries = 0; tries < 3 && !stop_flag; tries++) {
+        if (open_secured(s, is_sat, 0) == 0) { lgx("audio set changed: reopened", h_sec0); return 0; }
+        msleep(300);
+    }
+    bcas_unlock();
+    err("音声の組が変わったあと、復号ストリームを開き直せなかった\n");
+    return -1;
+}
+
 /* 1回の選局+受信セッション。http>0 のとき out_fd がソケットで、準備できた時点でHTTPヘッダを送る。戻り値は終了コード */
 static int si_only;		/* HTTP の ?si=1: SI(PAT/NIT/SDT/EIT/TOT 等)だけを出す。B-CAS の ACTIVATE も復号ストリームも使わない(番組表の取得用。視聴中の別系統に影響しない) */
 static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsigned long want_sid, unsigned long dur_ms, int ofd, int http) {
     int rc, sel; struct svc *s; unsigned long t_start, nto = 0;
-    out_fd = ofd; olen = 0; out_fail = 0; stop_flag = 0; term_flag = 0; prev_pt = prev_sec = 0xff; h_pt0 = h_pt1 = h_sec0 = h_sec1 = 0; sg_using = sg_regen_tried = 0; sg_av_ms = 0;
+    out_fd = ofd; olen = 0; out_fail = 0; stop_flag = 0; term_flag = 0; prev_pt = prev_sec = 0xff; h_pt0 = h_pt1 = h_sec0 = h_sec1 = 0; sg_using = sg_regen_tried = 0; sg_av_ms = 0; pmt_watch_reset(); opened_na = 0;
     if (!owner_keep_g) h_g0 = h_g1 = 0;		/* 段階2: 担当が保持する GENERIC のハンドルはセッションをまたいで消さない */
     session_want_sid = si_only ? 0 : want_sid;      /* si_only のときは、PSI ストリームの元の PAT も通す */
     lgx("session start freq", freq_val);
@@ -1247,8 +1337,11 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     if (http) send_headers(ofd);
     t_start = now_ms();
     {   /* 診断: セッションの開始から、映像/音声の最初のパケットが出るまでの時間を記録する(Issue #12: 同時開始で BS の映像・音声が遅れる件) */
-    int av_first = 0, psi_ready = 0;
-    unsigned long last_psi = 0;
+    int av_first = 0, psi_ready = 0, reopen_req = 0, reopen_wait = 0;
+    unsigned long last_psi = 0, last_av_ms = 0, t_bcas = t_start;		/* t_bcas: B-CAS のロックを取った時刻(タイムアウトの起点。開き直しで更新) */
+#ifdef NASNE_TEST_REOPEN_MS
+    int test_done = 0;
+#endif
     while (!stop_flag) {
         unsigned long rv, idx, sz, k;
         if (sg_using && !av_first && !sg_regen_tried && now_ms() - t_start >= SG_REACT_MS) {
@@ -1261,7 +1354,7 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
                 lgx("single generic: reopened secured stream", h_sec0);
             }
         }
-        if (bcas_lockfd >= 0 && now_ms() - t_start >= BCAS_HOLD_MS) { lgx("bcas lock released by timeout", 0); bcas_unlock(); }
+        if (bcas_lockfd >= 0 && now_ms() - t_bcas >= BCAS_HOLD_MS) { lgx("bcas lock released by timeout", 0); bcas_unlock(); }
         if (dur_ms && now_ms() - t_start >= dur_ms) break;
         clr(rb, 0x230 / 4);
         rb[0xa4 / 4] = h_sec0; rb[0xa8 / 4] = h_sec1; rb[0xac / 4] = 0x2000; rb[0xbc / 4] = 0x10000; rb[0x144 / 4] = prev_sec;
@@ -1270,14 +1363,20 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
             nto = 0;
             idx = rb[0x13c / 4]; sz = rb[0xbc / 4];
             if (idx < 16 && sz >= 192) {
-                unsigned char *p = (unsigned char *)ob_sec[0x2d4 / 4 + idx];
+                unsigned char *p = (unsigned char *)ob_sec[0x2d4 / 4 + idx]; int got_av = 0;
                 /* want_sid 指定時はファームウェア生成のシングルサービスPAT(PID 0)を通す。
                  * ただしその PAT は Issue #16 の修正 (network_PID 0x1f -> 実 NIT の 0x0010 + CRC 再計算) を通す */
                 if (p) for (k = 0; k + 192 <= sz; k += 192) if (p[k + 4] == 0x47 && (want_sid || (p[k + 5] & 0x1f) + p[k + 6] != 0)) {
                     unsigned long pid2 = ((p[k + 5] & 0x1f) << 8) | p[k + 6];
+                    if (pid2 == s->vpid || (s->num_audio && pid2 == s->apid[0])) got_av = 1;
                     if (dual_mode && (pid2 == s->vpid || (s->num_audio && pid2 == s->apid[0]))) sg_av_beat(is_sat);
                     if (!av_first) { if (pid2 == s->vpid || (s->num_audio && pid2 == s->apid[0])) { av_first = 1; lgx("first A/V packet, ms since stream start", now_ms() - t_start); lgx("first A/V packet pid", pid2); bcas_unlock(); } }
                     if (want_sid && pid2 == 0) put_pkt(patfix_network_pid(p + k + 4)); else put_pkt(p + k + 4);
+                }
+                if (got_av) {		/* 復号ストリームを開き直したあと、映像・音声が再開するまでの途切れを測る */
+                    unsigned long tn = now_ms();
+                    if (reopen_wait) { lgx("audio reopen: A/V resumed, gap ms (last A/V before -> first A/V after)", tn - last_av_ms); reopen_wait = 0; bcas_unlock(); }
+                    last_av_ms = tn;
                 }
                 prev_sec = idx;
             }
@@ -1296,8 +1395,24 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
             unsigned char *p; unsigned long psz; int pt_n;
             last_psi = now_ms();
             for (pt_n = 0; pt_n < 8 && recv_pt(1, &p, &psz); pt_n++)
-                for (k = 0; k + 188 <= psz; k += 188)
-                    if (p[k] == 0x47 && is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
+                for (k = 0; k + 188 <= psz; k += 188) {
+                    if (p[k] != 0x47) continue;
+                    if (is_si_pid(((p[k + 1] & 0x1f) << 8) | p[k + 2])) put_pkt(p + k);
+                    if (!reopen_req && pmt_watch_feed(p + k, s)) reopen_req = 1;		/* 開いていない音声 PID が PMT に現れた */
+                }
+        }
+#ifdef NASNE_TEST_REOPEN_MS	/* 試験用: 開始から指定 ms 後に、いまの組のまま開き直しを 1 回起こして、途切れの長さを測る */
+        if (!test_done && psi_ready && now_ms() - t_start >= NASNE_TEST_REOPEN_MS) {
+            int j; test_done = 1; reopen_req = 1;
+            pw_new.num_audio = s->num_audio; for (j = 0; j < s->num_audio; j++) { pw_new.apid[j] = s->apid[j]; pw_new.ast[j] = s->ast[j]; }
+            pw_new.vpid = s->vpid; pw_new.vst = s->vst; pw_new.pcr = s->pcr; pw_new.ecm = s->ecm;
+        }
+#endif
+        if (reopen_req) {
+            reopen_req = 0;
+            if (olen) flush_out();
+            reopen_wait = 1; t_bcas = now_ms();
+            if (reopen_audio(s, is_sat) < 0) break;
         }
         if (olen) flush_out();
     }
@@ -2204,6 +2319,7 @@ int main_c(long *sp) {
         else if (streq(a, "--scan-sat")) do_scan = 2;
         else if (streq(a, "--scan-all")) do_scan = 3;
         else if (streq(a, "-v")) verbose = 1;
+        else if (streq(a, "-vv")) { verbose = 1; logv = 1; }      /* 行程の節目のログ(待ち受けと同じもの)を標準エラーへ出す。不具合の調査・報告用 */
         else if (streq(a, "--no-supervise")) no_sup = 1;      /* 見張り役を置かず、従来どおり 1 プロセスで動く(SIGKILL への耐性は無くなる。比較・調査用) */
         else if (streq(a, "--bs-power")) bs_power = 1;       /* 衛星の初期化でアンテナ給電(約15V)を入れる。CATV・ブースターには使わない。既定は OFF */
         else if (streq(a, "--dual-tuner")) dual_mode = 1;       /* 地デジと衛星を同時に使う(試験的)。既定は従来どおり1系統 */

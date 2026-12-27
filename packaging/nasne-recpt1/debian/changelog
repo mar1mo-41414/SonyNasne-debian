@@ -1,3 +1,28 @@
+nasne-recpt1 (1.6.2) nasne-bookworm; urgency=medium
+
+  * Keep the second audio when the number of audio streams grows while a
+    stream is open (Issue #33). The decoded stream (OPEN_SECUREDTS) passes
+    only the audio PIDs known when it was opened. When a capture started
+    during a program with one audio stream and continued into a program with
+    two (a bilingual or commentary program), the output PMT was updated to
+    list both, but the second audio never appeared: 0 packets until the
+    capture ended. Recorders that open the tuner shortly before the program
+    starts (mirakc opens it about 15 seconds early) hit this on every such
+    recording.
+  * The capture now watches the service's PMT on the PSI stream. When a PMT
+    lists an audio PID that is not open, it closes and reopens only the
+    decoded stream with the new audio list (the B-CAS generic stream and its
+    activation are untouched). Output pauses at that moment while the key is
+    obtained again: about 0.7 to 1.4 seconds of video and audio right after
+    the program boundary, measured on a unit (about the time a normal start
+    takes before the first packet). A PMT with fewer audio streams, or the
+    same set, changes nothing.
+  * New option -vv: print the progress log (the same one the server writes)
+    to standard error in command-line runs, for bug reports. It includes the
+    reopen and its pause ("audio reopen: A/V resumed, gap ms", in hex).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sun, 27 Dec 2026 20:00:00 +0900
+
 nasne-recpt1 (1.6.1) nasne-bookworm; urgency=medium
 
   * Report a failed write to the output instead of ending silently with
