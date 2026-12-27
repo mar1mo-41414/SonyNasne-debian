@@ -9,6 +9,8 @@
 #  2. /etc/nasne-payload.conf(push 時に nasne_push 側でスタンプされる
 #     BASE_URL と SHA-256 群)を読む
 #  3. ネットワークを上げる(DHCP。失敗時はスタンプの静的値)
+#  3b. ネットログ: このインストーラーの出力とカーネルのログを、push した PC(BASE_URL のホスト)へ
+#      動的 netconsole(UDP 6666)で送る。止まった理由を、ssh や救援モード無しで PC で読めるようにする
 #  4. 本体カーネル(vmlinux.bin)を $BASE_URL から取得して検証し、
 #     sys1 の /boot/ へ置く(ローダーは次回からこれを読む)
 #  2b. 救援モード用の公開鍵(スタンプされていれば)を sys1 の /nasne-rescue/authorized_keys へ置く
@@ -113,6 +115,38 @@ elif [ -n "$STATIC_IP" ]; then
 fi
 [ "$NETOK" = 1 ] || fail "network setup failed (no DHCP, no static fallback)"
 status "network up"
+
+# --- 3b. ネットログ(動的 netconsole) ---
+# 送り先は、push のときにスタンプされた BASE_URL のホスト(IPv4 のときだけ。ホスト名は netconsole が使えないので送らない)。
+# 受け取りは PC で `python3 scripts/newkernel/netlog.py`(または `socat -u UDP-RECV:6666 STDOUT`)。
+# 宛先 MAC は、PC が同じ LAN にいれば ARP で引いた PC の MAC(ユニキャスト。メッシュ Wi-Fi などでブロードキャストが落ちる環境でも届き、
+# LAN 全体にも流れない)。引けなければブロードキャスト(同じ LAN の PC にだけ届く)。
+# 送れなくても(PC のファイアウォール等)、インストールには影響しない。
+# ネットワークが上がる前に出した分は、有効にした直後に再送する(行頭に (replay) を付ける)。
+NETLOG_HOST=$(echo "$BASE_URL" | sed -n 's#^http://\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[:/]*.*#\1#p')
+if [ -n "$NETLOG_HOST" ]; then
+	mount -t configfs none /sys/kernel/config 2>/dev/null
+	NLT=/sys/kernel/config/netconsole/nasne-installer
+	NLMAC=""
+	ping -c 1 -W 1 "$NETLOG_HOST" >/dev/null 2>&1	# ARP を引かせる(ICMP に返事が無くても、ARP は解決される)
+	while read -r _ip _hw _fl _mac _mask _dev; do
+		[ "$_ip" = "$NETLOG_HOST" ] && [ "$_mac" != "00:00:00:00:00:00" ] && NLMAC="$_mac"
+	done < /proc/net/arp
+	NLMODE=broadcast
+	if mkdir "$NLT" 2>/dev/null && echo eth0 > "$NLT/dev_name" 2>/dev/null && \
+	   echo "$NETLOG_HOST" > "$NLT/remote_ip" 2>/dev/null && \
+	   { [ -z "$NLMAC" ] || ! echo "$NLMAC" > "$NLT/remote_mac" 2>/dev/null || { NLMODE=unicast; true; }; } && \
+	   echo 1 > "$NLT/enabled" 2>/dev/null; then
+		log "netconsole: sending logs to $NETLOG_HOST:6666 (udp, $NLMODE)"
+		dmesg 2>/dev/null | sed -n 's/^\(<[0-9]*>\)\{0,1\}\[[^]]*\] \(nasne-installer: .*\)$/(replay) \2/p' | \
+			while IFS= read -r _l; do echo "$_l"; done
+	else
+		log "netconsole could not be enabled (continuing without it)"
+		rmdir "$NLT" 2>/dev/null
+	fi
+else
+	log "netconsole: BASE_URL host is not an IPv4 address; not sending logs"
+fi
 
 # --- 4. 本体カーネル ---
 mkdir -p /disk0/boot
