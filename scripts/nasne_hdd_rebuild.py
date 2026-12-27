@@ -28,6 +28,11 @@ v1.00 は初期化できる。そこで「v1.00で1回起動してp3を初期化
                                                 HDD換装で録画を持ち越す(docs/30)。新HDD(mkdisk --p3 xfs 直後)に、onepass の自己修復版 dlm・p3の初期構造・
                                                 旧HDDの録画(p3 の 00000015 と 00000021)を作り、sys1 に nvswap.request を置く。nasneの初回起動で、起動フックが
                                                 本体のNV(登録HDDの表)を新HDDに書き換える(SPIを外す必要はない)。録画は旧HDDのまま残る(旧HDDは読み取りだけ)
+  newhdd <公式.dlm> --sys1 <新HDDのsys1> --p3 <新HDDのp3> (--chipid-from <.hai か 00110022.dlm かそれらのあるディレクトリ> | --chipid <16桁hex>) [--gen N]
+                                                旧HDD無しの換装(docs/30 §9)。内蔵HDDが故障して録画を読めないとき、新HDD(mkdisk --p3 xfs 直後)に、onepass の自己修復版 dlm と
+                                                p3の初期構造(空の公式用HDD)を作り、sys1 に nvswap.request を置く。nasneの初回起動で、起動フックが本体のNVの内蔵HDDの
+                                                レコードだけを新HDDに書き換える(外付けのレコード・世代はそのまま=外付けの録画は持ち越せる)。個体ID は外付けの .hai などから読む。
+                                                SPIをDebian化している本体では使えない(先に公式へ戻す。そのときの NV の書き換えは stage_return_ofw.py が自動でやる)
   mkext <デバイス> --serial <USBシリアル>      USB の外付けHDDを、nasne の外付けと同じ作り(ディスク全体が FAT32。mkfs.fat -F 32)に作り直す。**全消去**。
                                                 誤爆防止のため、USB 記述子のシリアル(`lsblk -dno SERIAL` ではなく、--serial に出る値)を渡す
   swap-ext <公式.dlm> --old-ext <旧外付けのマウント先> --new-ext <新外付けのマウント先(mkext 直後)> --sys1 <内蔵HDDのsys1>
@@ -243,6 +248,63 @@ def cmd_swap(a):
     print(f"{req}: 換装リクエストを置きました(シリアル {serial})")
     print("次: 旧HDD・新HDDとも安全にアンマウントして、新HDDを nasne に入れて電源を入れる。")
     print("    初回の起動で、nasne自身が本体のNV(登録HDDの表)を新HDDに書き換えます(SPIを外す必要はありません)。結果は新HDDの sys1 の mngfix.log に残ります。")
+
+
+def _chipid_from(path):
+    """本体の個体 ID(16 桁の 16 進)を、手元の材料から読む: .hai(外付け・旧 HDD の p3 の 00000000.hai)、00110022.dlm(sys1)、
+    またはそれらを含むディレクトリ。検査和・CRC が合わないものは使わない"""
+    import dlm_mng
+    import nasne_hai
+    p = os.path.abspath(path)
+    cands = [os.path.join(p, n) for n in ("00000000.hai", "00000001.hai", "00110022.dlm")] if os.path.isdir(p) else [p]
+    for c in cands:
+        if not os.path.isfile(c):
+            continue
+        data = open(c, "rb").read()
+        if c.endswith(".hai"):
+            st, calc, _, f = nasne_hai.decode(data)
+            if st != calc:
+                sys.exit(f"エラー: {c} の検査和が合わない(壊れている)")
+            return (f["chipid"].decode() if isinstance(f["chipid"], bytes) else f["chipid"]).lower()
+        if c.endswith(".dlm"):
+            r = dlm_mng.parse(data)
+            if not r["crc_ok"]:
+                sys.exit(f"エラー: {c} の CRC が合わない")
+            return r["chipid"].hex()
+    sys.exit(f"エラー: {path} から個体 ID を読めない(.hai、00110022.dlm、またはそれらのあるディレクトリを指定してください)")
+
+
+def cmd_newhdd(a):
+    import datetime
+    import re
+    import subprocess
+    import nasne_hai
+    sys1, p3 = os.path.abspath(a.sys1), os.path.abspath(a.p3)
+    need_mounted(sys1, "sys1"); need_mounted(p3, "p3")
+    if (a.chipid is None) == (a.chipid_from is None):
+        sys.exit("エラー: 個体ID は --chipid か --chipid-from のどちらか 1 つを指定してください")
+    chipid = (a.chipid or _chipid_from(a.chipid_from)).lower()
+    if not re.fullmatch(r"[0-9a-f]{16}", chipid):
+        sys.exit(f"エラー: 個体ID {chipid!r} が 16 桁の 16 進ではない")
+    dnew, dnew1 = _disk_of(p3), _disk_of(sys1)
+    if dnew != dnew1:
+        sys.exit(f"エラー: sys1 ({dnew1}) と p3 ({dnew}) が別の HDD に載っている")
+    vendor, model, serial = nasne_hai.device_identity(dnew)
+    if [n for n in os.listdir(p3) if n != "lost+found"]:
+        sys.exit(f"エラー: 新HDDの p3 ({p3}) が空ではない。mkdisk --p3 xfs 直後の空のXFSだけに使えます(録画を守るため)")
+    print(f"新HDD: {dnew}  {vendor} / {model} / シリアル {serial}、個体ID {chipid}(この本体のもの)")
+    # 1. sys1: 自己修復版(起動フック入り)の 00550066.dlm   2. p3: 初期構造と、新HDD用の .hai
+    cmd_onepass(argparse.Namespace(package=a.package, sys1=sys1, mngfix=a.mngfix))
+    cmd_p3init(argparse.Namespace(p3=p3, chipid=chipid, device=dnew, gen=a.gen))
+    # 3. 起動フックへの依頼(新HDDのシリアルと一致するときだけ実行される。外付けは触らない)
+    req = os.path.join(sys1, "nvswap.request")
+    with open(req, "w") as fp:
+        fp.write(f"serial={serial}\nmodel={model}\nold-serial=(旧HDD無し)\ncreated={datetime.datetime.now().isoformat(timespec='seconds')}\n")
+    subprocess.run(["sync", "-f", sys1], check=False)
+    print(f"{req}: 換装リクエストを置きました(シリアル {serial})")
+    print("次: 新HDDを安全にアンマウントして、nasne に入れる(外付けの録画 HDD は今のまま挿しておく)。電源を入れる。")
+    print("    初回の起動で、nasne自身が本体のNVの内蔵HDDのレコードだけを新HDDに書き換えます(外付けのレコードと世代はそのまま)。結果は新HDDの sys1 の mngfix.log に残ります。")
+    print("    エリア設定・チャンネルスキャンはやり直しです(内蔵の録画と設定は無い)。外付けの録画は、起動して約 1 分でタイトルに出ます。")
 
 
 def _usb_disk_for(path):
@@ -466,9 +528,11 @@ def cmd_v100(a):
 DB_ROOT_XML = b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<copy_count_mng><gen>00000002</gen></copy_count_mng>\n'
 
 
-def db_root():
+def db_root(gen=2):
+    """録画DBの雛形。gen は NV の hdd_mng の内蔵の世代(新品の HDD と NV は 2。2 以外のときだけ、NV の値に合わせる)"""
     import nasne_db
-    return nasne_db.build(DB_ROOT_XML)
+    xml = DB_ROOT_XML if gen == 2 else DB_ROOT_XML.replace(b"<gen>00000002</gen>", f"<gen>{gen:08x}</gen>".encode())
+    return nasne_db.build(xml)
 
 
 DB_SIZE = 102400
@@ -489,8 +553,9 @@ def cmd_p3init(a):
     mk("00000015")
     for i in range(96):
         mk(f"00000015/{i:02d}", 0o341)
+    blob = db_root(getattr(a, "gen", 2))
     for n in ("10000000.dat", "10000001.dat"):
-        open(os.path.join(root, "00000015", n), "wb").write(db_root() + b"\0" * (DB_SIZE - len(db_root())))
+        open(os.path.join(root, "00000015", n), "wb").write(blob + b"\0" * (DB_SIZE - len(blob)))
     for d in ("00000021/00000001", "00000021/00000002", "00000021/00000003", "opt/CMA/SCE", "opt/CMA/tmp"):
         mk(d)
     open(os.path.join(root, "00000021", "00000005"), "wb").write(os.urandom(8))
@@ -612,6 +677,9 @@ def main():
     p = sub.add_parser("onepass"); p.add_argument("package"); p.add_argument("sys1"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)")
     p = sub.add_parser("final"); p.add_argument("package"); p.add_argument("sys1"); p.add_argument("--chipid", required=True)
     p = sub.add_parser("swap"); p.add_argument("package"); p.add_argument("--old-p3", required=True, help="旧HDD(録画の入った公式FWのHDD)の p3 のマウント先(読み取りだけ)"); p.add_argument("--sys1", required=True, help="新HDDの sys1 のマウント先"); p.add_argument("--p3", required=True, help="新HDDの p3 のマウント先(mkdisk --p3 xfs 直後の空のXFS)"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)"); p.add_argument("--checksum", action="store_true", help="コピー後に全ファイルの sha256 も照合する(時間がかかる)")
+    p = sub.add_parser("newhdd"); p.add_argument("package"); p.add_argument("--sys1", required=True, help="新HDDの sys1(マウント済み)"); p.add_argument("--p3", required=True, help="新HDDの p3(マウント済み。mkdisk --p3 xfs 直後の空)")
+    p.add_argument("--chipid", help="この本体の個体ID(16桁hex)。外付けの .hai などから読むなら --chipid-from"); p.add_argument("--chipid-from", dest="chipid_from", help=".hai か 00110022.dlm か、それらのあるディレクトリ(外付けのマウント先など)")
+    p.add_argument("--gen", type=lambda x: int(x, 0), default=2, help="録画DBの雛形の世代(NV の内蔵の hdd_mng の gen。新品は 2 で、通常は変えない)"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時はビルド)")
     p = sub.add_parser("mkext"); p.add_argument("device"); p.add_argument("--serial", required=True, help="USB 記述子のシリアル(誤爆防止。sysfs の serial / ls /dev/disk/by-id の usb-… の末尾)")
     p = sub.add_parser("swap-ext"); p.add_argument("package"); p.add_argument("--old-ext", required=True, help="旧外付け(録画の入った公式FWの外付けHDD)のマウント先(読み取りだけ)"); p.add_argument("--new-ext", required=True, help="新外付けのマウント先(mkext 直後の空の FAT32)"); p.add_argument("--sys1", required=True, help="この本体の内蔵HDD の sys1 のマウント先"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)"); p.add_argument("--checksum", action="store_true", help="コピー後に全ファイルの sha256 も照合する(時間がかかる)")
     p = sub.add_parser("verify"); p.add_argument("sys1")
@@ -621,7 +689,7 @@ def main():
     p = sub.add_parser("mkdisk"); p.add_argument("device"); p.add_argument("--serial", required=True); p.add_argument("--p3", choices=["xfs", "raw", "none"], default="xfs", help="xfs=XFSを作る / raw=区画だけ作って未初期化(onepassで本体が初期化) / none=区画を作らない"); p.add_argument("--p3-only", action="store_true", help="p3(XFS)だけ作り直す(sys1・sys2は消さない)")
     a = ap.parse_args()
     globals()["ALLOW_UNMOUNTED"] = a.allow_unmounted
-    {"phase1": cmd_phase1, "onepass": cmd_onepass, "read-id": cmd_read_id, "final": cmd_final, "swap": cmd_swap, "swap-ext": cmd_swap_ext, "mkext": cmd_mkext, "verify": cmd_verify, "v100": cmd_v100, "mkdisk": cmd_mkdisk, "hai": cmd_hai, "p3init": cmd_p3init}[a.cmd](a)
+    {"phase1": cmd_phase1, "onepass": cmd_onepass, "read-id": cmd_read_id, "final": cmd_final, "swap": cmd_swap, "newhdd": cmd_newhdd, "swap-ext": cmd_swap_ext, "mkext": cmd_mkext, "verify": cmd_verify, "v100": cmd_v100, "mkdisk": cmd_mkdisk, "hai": cmd_hai, "p3init": cmd_p3init}[a.cmd](a)
 
 
 if __name__ == "__main__":

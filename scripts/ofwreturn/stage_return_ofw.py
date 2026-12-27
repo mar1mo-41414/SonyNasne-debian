@@ -17,13 +17,18 @@
                      mkfs.xfs(xfsprogs)は、nasne 上(local)では apt で自動で入れる。PC で作るときは PC に要る
   - mtdtool        : RFS 先頭(0x600000-0x60ffff)の書き込みを許可した専用ビルド(-DALLOW_RFS_HEAD)。バイナリは配らず、
                      nasne 上(local)では gcc を apt で入れてその場でビルドする
+  - NV(旧 HDD 無しの換装): 本体の NV(/dev/mtd1)が覚えている「内蔵 HDD」の登録が、今挿さっている HDD と違うとき(内蔵 HDD が故障して
+                     換えた、など)、公式は起動の約 1 分後に固まる。それを防ぐため、NV の内蔵 HDD のレコードだけを今の HDD に書き換えた NV を
+                     作って同梱し、戻す処理が SPI を書く前に NV へ書く(外付けなど、ほかのレコード・世代は変えない。docs/30 §9)。
+                     一致しているとき・NV が初期状態のときは、NV に触らない。--skip-nv-fix で、この処理自体を飛ばせる
+                     (NV の読み出しは依存無しの純 Python。作り直しに mkfs.jffs2 が要る: nasne 上(local)では apt の mtd-utils を自動で入れる)
 
 使い方:
   nasne 上で(root):  python3 stage_return_ofw.py local --arm --reboot
   PC から:           python3 stage_return_ofw.py <nasne の IP> [--arm]
 前提: 公式 v2.60 の KRST3101_0260_SECURE.dlm の SHA-256 は、下の OFW_V260_SHA256(Sony の公開サーバのファイルと同一)。
 """
-import argparse, hashlib, io, os, subprocess, sys, tarfile, tempfile
+import argparse, hashlib, io, os, shutil, subprocess, sys, tarfile, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.dirname(HERE)
@@ -56,6 +61,7 @@ def main():
     ap.add_argument("--arm", action="store_true", help="p3 の完了の印を外して、次の起動で戻す処理に落とす")
     ap.add_argument("--spi-from-official", action="store_true", help="SPI のバックアップを使わず、公式 v2.60 のパッケージ(33004400/)から SPI の 3 箇所を組み直す。"
                     "バックアップ(sys1 の spi_backup/spi_mtd0.bin)が無いときは、これを付けないと止まる")
+    ap.add_argument("--skip-nv-fix", action="store_true", help="NV の内蔵 HDD の登録を今の HDD に合わせる処理をしない(NV には一切触らない)")
     ap.add_argument("--ofw-sha256", default=OFW_V260_SHA256, help="公式 v2.60(KRST3101_0260_SECURE.dlm)の SHA-256")
     a = ap.parse_args()
     h = a.host
@@ -84,6 +90,44 @@ def main():
         chipid = r["chipid"].hex()
         print(f"公式 v2.60 の控え: OK / 個体ID {chipid} / HDD ATA {model!r} {serial!r} / " + (f"SPI バックアップ {sha(bk)[:16]}…" if bk is not None else "SPI はバックアップを使わず、公式パッケージから組み直す"))
 
+        # --- NV: 内蔵 HDD の登録が今の HDD と違うなら、そのレコードだけを書き換えた NV を作る(旧 HDD 無しの換装。書くのは戻す処理の中) ---
+        nv_new, nv_orig, gen = None, None, 2
+        if a.skip_nv_fix:
+            print("NV: --skip-nv-fix が指定されたので、NV には触りません(今の HDD が NV の登録と違うと、公式は固まります)")
+        else:
+            import nv_registry as NVR
+            nv_orig = sh(h, "cat /dev/mtd1")
+            if len(nv_orig) != NVR.NV_SIZE:
+                sys.exit(f"エラー: /dev/mtd1 の読み出しが {len(nv_orig):#x} バイト({NVR.NV_SIZE:#x} のはず)。NV を扱わずに進めるなら --skip-nv-fix")
+            try:
+                state, recs = NVR.internal_state(nv_orig, "ATA", model, serial)
+                gens = NVR.hdd_mng_gens(nv_orig)
+                if "00000000" in gens:
+                    gen = int(gens["00000000"][1], 16)
+                if state == "match":
+                    print(f"NV: 内蔵 HDD の登録は今の HDD({model!r} {serial!r})と一致。NV には触りません")
+                elif state == "none":
+                    print("NV: 内蔵 HDD の登録が無い(NV が初期状態)。NV には触りません(公式が新しく登録します)")
+                else:
+                    old_ids = sorted({(r["model"], r["serial"]) for _, r in recs})
+                    print(f"NV: 内蔵 HDD の登録 {old_ids} が、今の HDD({model!r} {serial!r})と違います。")
+                    print("    このまま公式を起動すると、公式は約 1 分後に固まります。NV の内蔵 HDD のレコードだけを今の HDD に書き換えます(ほかのレコードは変えません)")
+                    if shutil.which("mkfs.jffs2") is None and not os.path.exists("/usr/sbin/mkfs.jffs2"):
+                        if h == "local" and os.geteuid() == 0:
+                            print("mkfs.jffs2 が無いので、apt で mtd-utils を入れます")
+                            subprocess.run(["apt-get", "update", "-qq"], check=True)
+                            subprocess.run(["apt-get", "-y", "install", "mtd-utils"], check=True)
+                        else:
+                            sys.exit("エラー: mkfs.jffs2 が無い(mtd-utils を入れてください。例: sudo apt install mtd-utils)。NV を扱わずに進めるなら --skip-nv-fix")
+                    nv_new, changed = NVR.rewrite_nv(nv_orig, "ATA", model, serial)
+                    kept = [(n, r["fs"], r["model"], r["serial"]) for n, rs in NVR.read_tables(nv_new).items() for r in rs if not (r["name"] == "hdd0" and r["fs"] == "xfs")]
+                    print(f"    書き換えるファイル: {changed}(作り直した NV は、jffs2dump の CRC と読み戻しの完全一致を確認済み)")
+                    print(f"    そのまま残るレコード(外付けなど): {kept if kept else 'なし'}")
+                if gen != 2:
+                    print(f"    NV の内蔵 HDD の世代(hdd_mng の gen)が {gen}(新品は 2)なので、空の内蔵 HDD の世代ファイルもそれに合わせます(未検証)")
+            except NVR.NvError as e:
+                sys.exit(f"エラー: NV: {e}。NV を扱わずに進めるなら --skip-nv-fix")
+
         with tempfile.TemporaryDirectory() as tmp:
             # --- p3init(.hai・録画 DB の雛形・空のディレクトリ群) ---
             import argparse as ap2, nasne_hdd_rebuild as R, nasne_hai
@@ -91,7 +135,7 @@ def main():
             R.ALLOW_UNMOUNTED = True
             p3 = os.path.join(tmp, "p3")
             os.makedirs(p3)
-            R.cmd_p3init(ap2.Namespace(p3=p3, chipid=chipid, device="/dev/sda"))
+            R.cmd_p3init(ap2.Namespace(p3=p3, chipid=chipid, device="/dev/sda", gen=gen))
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as t:
                 for root, dirs, files in os.walk(p3):
@@ -160,12 +204,17 @@ def main():
                          "公式のパッケージから組み直して戻せるのは、変換直後の状態だけです。SPI のバックアップがあれば、そちらで戻してください。中止")
             print("今の SPI: KNL スロット A・RFS の先頭 64KB 以降が公式 v2.60 と一致(組み直して戻せる状態)")
         files = {"p3init.tar": p3tar, "mtdtool": mtdtool, **pieces}
+        if nv_new is not None:
+            files["nv_new.bin"] = nv_new
         sums = "".join(f"{sha(v)} {k}\n" for k, v in files.items()) + f"{sha(hai)} 00000000.hai\n" + "".join(f"{sha(v)} p3patch/{k}\n" for k, v in patch.items())
         if bk is not None:
             expect = (f'OFW_PKG_SHA256="{sha(pkg)}"\nBACKUP_SHA256="{sha(bk)}"\n')
         else:
             expect = (f'OFW_PKG_SHA256="{sha(pkg)}"\nSPI_MODE="official"\n'
                       f'A_REST_LEN="{len(pieces["a_rest.bin"]):#x}"\nRFS_REST_LEN="{len(pieces["rfs_rest.bin"]):#x}"\n')
+
+        if nv_new is not None:
+            expect += f'NV_ORIG_SHA256="{sha(nv_orig)}"\nNV_NEW_SHA256="{sha(nv_new)}"\n'
 
         print("== sys2 へ材料を置く ==")
         sh(h, "rm -rf /run/ofwr/s2/ret; mkdir -p /run/ofwr/s2/ret")

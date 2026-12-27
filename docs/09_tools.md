@@ -54,13 +54,19 @@ python3 scripts/dlm_mng.py selftest <00110022.dlm>                              
 
 > 層: 【OFW】
 
-[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)/ **`swap`(HDD を換装して、旧HDDの公式の録画を新HDDへ持ち越す。新HDDに自己修復版 `00550066.dlm`・p3の初期構造・旧HDDの録画・`nvswap.request` を作り、起動時に本体が NV の登録HDD表の内蔵HDDのレコードだけを書き換える。SPI の取り外しも外付けの書き込み器も不要。[docs/30](30_hdd_swap_carry_recordings.md))** / **`mkext`・`swap-ext`(外付け USB に録画しているとき、外付けを新しいものに換えて録画を持ち越す。`mkext` は外付けをディスク全体 FAT32 に作り直し、`swap-ext` は録画を写して新しい外付け用の `.hai` と `nvswap.request`(外付けの識別つき)を作る。docs/30 §8)**。
+[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)/ **`swap`(HDD を換装して、旧HDDの公式の録画を新HDDへ持ち越す。新HDDに自己修復版 `00550066.dlm`・p3の初期構造・旧HDDの録画・`nvswap.request` を作り、起動時に本体が NV の登録HDD表の内蔵HDDのレコードだけを書き換える。SPI の取り外しも外付けの書き込み器も不要。[docs/30](30_hdd_swap_carry_recordings.md))** / **`newhdd`(内蔵 HDD が故障して旧 HDD が使えないとき、新 HDD に自己修復版 `00550066.dlm`・p3の初期構造・`nvswap.request` を作る。旧 HDD の録画は写さず、外付けの録画を残す。個体 ID は `--chipid-from` で外付けの `.hai` などから読む。[docs/30 §9](30_hdd_swap_carry_recordings.md))** / **`mkext`・`swap-ext`(外付け USB に録画しているとき、外付けを新しいものに換えて録画を持ち越す。`mkext` は外付けをディスク全体 FAT32 に作り直し、`swap-ext` は録画を写して新しい外付け用の `.hai` と `nvswap.request`(外付けの識別つき)を作る。docs/30 §8)**。
 
 ### `ofwreturn/stage_return_ofw.py` — Debian 12 配布版から公式 v2.60 へ戻す
 
 > 層: 【新】→【OFW】
 
-`python3 scripts/ofwreturn/stage_return_ofw.py <nasne の IP> --arm --reboot`(SPI のバックアップが無いときは `--spi-from-official` を付ける。nasne 上で実行するときは IP の代わりに `local`)。HDD も外付けの機器も要らない。手順は [USER_GUIDE](release/USER_GUIDE.md)「公式へ戻す」、仕組みは [docs/29](29_return_to_official.md)。
+`python3 scripts/ofwreturn/stage_return_ofw.py <nasne の IP> --arm --reboot`(SPI のバックアップが無いときは `--spi-from-official` を付ける。nasne 上で実行するときは IP の代わりに `local`)。HDD も外付けの機器も要らない。手順は [USER_GUIDE](release/USER_GUIDE.md)「公式へ戻す」、仕組みは [docs/29](29_return_to_official.md)。 本体の NV(`/dev/mtd1`)の内蔵 HDD のレコードが今の HDD と違うときは、そのレコードだけを今の HDD に書き換えてから戻す(外付けの録画を持ち越せる。`--skip-nv-fix` で止められる。[docs/30 §9](30_hdd_swap_carry_recordings.md))。
+
+### `nv_registry.py` / `nvjffs.py` — NV の登録表
+
+> 層: 【OFW】
+
+`nvjffs.py`: 依存の無い純 Python の JFFS2 リーダー(NV の `ls` / `extract`)。`nv_registry.py`: NV(または SPI の画像)の登録 HDD の表・`hdd_mng` の世代の表示(`show`)、今の HDD との一致の判定、内蔵のレコードの書き換え(ライブラリとしても使います。`stage_return_ofw.py` が使う)。書き換えには `mkfs.jffs2`・`jffs2dump`(`mtd-utils`)が要ります。試験は `scripts/test_nv_tools.py`。
 
 ### `nasne_hai.py` — HDD登録情報(`.hai`)
 

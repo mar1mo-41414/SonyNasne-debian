@@ -12,16 +12,20 @@
 #      先頭 64KB 以降が、公式パッケージから導いた内容(同梱の a_rest.bin・rfs_rest.bin)と一致することを確かめる(違えば止まる)
 #   1. p3: XFS を作り直し(公式と同じオプション)、p3init の初期構造(.hai・録画 DB の雛形・空のディレクトリ群)を展開
 #   2. sys1: 公式の v2.60 一式(トップの 00550066/00110022 と、両バンク)を置く。変換の痕跡(boot/ 等)はまだ消さない
+#   2b. NV(旧 HDD 無しの換装。EXPECT に NV_NEW_SHA256 があるときだけ): 本体の NV(/dev/mtd1)が覚えている「内蔵 HDD」の登録が今の HDD と
+#      違うとき、公式は固まる。stage_return_ofw.py が内蔵のレコードだけを今の HDD に書き換えて作った NV(nv_new.bin)を、SPI を書く前に書く。
+#      元の NV は sys1 の spi_backup/nv_before_hddfix.bin に残す。途中で電源が落ちたら、次の起動で最初から書き直す(元の NV と一致する
+#      バックアップがあるときだけ)。外付けなど、ほかのレコード・世代は変えていない NV
 #   3. SPI: 変換が書いた 3 箇所を、バックアップの内容へ戻す。順序は「RFS 先頭 → BKNL(スロット B)→ KNL 先頭(スロット A)」。
 #      A を最後にすることで、途中で電源が切れても、起動できる状態(ローダー/救援、または公式)が残る
 #   4. 書き戻した SPI 全体をバックアップと突き合わせ、一致したら、変換の痕跡を片付けて再起動。
 #      バックアップを使わないとき(SPI_MODE=official)は、書く前の SPI 全体を控えておき、「控え + 3 箇所を導いた内容に置き換えたもの」と
 #      突き合わせる(= 3 箇所以外は 1 バイトも変わっていない)
 #
-# 環境変数(試験用): SYS1_DEV P3_DEV MTD_DEV RET D MTDTOOL TEST(1 のとき: 再起動しない・proc/dev をマウントしない・DHCP しない)
+# 環境変数(試験用): SYS1_DEV P3_DEV MTD_DEV MTD_NV_DEV RET D MTDTOOL TEST(1 のとき: 再起動しない・proc/dev をマウントしない・DHCP しない)
 PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
-: "${SYS1_DEV:=/dev/sda1}" "${P3_DEV:=/dev/sda3}" "${MTD_DEV:=/dev/mtd0}"
+: "${SYS1_DEV:=/dev/sda1}" "${P3_DEV:=/dev/sda3}" "${MTD_DEV:=/dev/mtd0}" "${MTD_NV_DEV:=/dev/mtd1}"
 : "${RET:=/ret}" "${D:=/disk0}" "${MTDTOOL:=$RET/mtdtool}" "${P3:=/p3}"
 STATE="$D/.ofw-return-state"
 LOGF="$D/ofw-return.log"
@@ -83,6 +87,26 @@ for f in p3init.tar mtdtool rfs_head.bin b_slot.bin a_head.bin $SPI_FILES p3patc
 done
 [ -e "$MTD_DEV" ] || fail "$MTD_DEV が無い"
 [ -e "$P3_DEV" ] || fail "$P3_DEV が無い"
+# NV(旧 HDD 無しの換装): 同梱の nv_new.bin と、今の NV が「準備したときの NV」か(違えば、何も書かずに止まる)
+NV_FIX=0
+NVBK="$D/spi_backup/nv_before_hddfix.bin"
+if [ -n "$NV_NEW_SHA256" ]; then
+	NV_FIX=1
+	[ -e "$MTD_NV_DEV" ] || fail "$MTD_NV_DEV が無い"
+	want=$(grep " nv_new.bin\$" "$RET/SUMS" | cut -d' ' -f1)
+	[ -n "$want" ] && [ "$want" = "$NV_NEW_SHA256" ] && [ "$(sha_of "$RET/nv_new.bin")" = "$want" ] || fail "同梱物 nv_new.bin の SHA-256 が違う"
+	if ! have_state nv; then
+		"$MTDTOOL" dump "$MTD_NV_DEV" 0x0 0x2f0000 "$RET/nv_cur.bin" >/dev/null || fail "NV の読み出し"
+		cur=$(sha_of "$RET/nv_cur.bin")
+		if [ "$cur" = "$NV_ORIG_SHA256" ] || [ "$cur" = "$NV_NEW_SHA256" ]; then
+			:
+		elif [ -f "$NVBK" ] && [ "$(sha_of "$NVBK")" = "$NV_ORIG_SHA256" ]; then
+			log "NV: 書き込みの途中で止まった状態(元の NV のバックアップと一致するものが sys1 にある)。最初から書き直す"
+		else
+			fail "今の NV(SHA-256 $cur)が、準備したときの NV($NV_ORIG_SHA256)と違う(準備のあとで NV が変わった)。何も書かずに止まる"
+		fi
+	fi
+fi
 if [ "$SPI_MODE" = official ]; then
 	# 今の SPI が、変換直後の想定の状態か(KNL スロット A・RFS の先頭 64KB 以降が公式 v2.60 のまま)。違えば、何も書かずに止まる
 	"$MTDTOOL" dump "$MTD_DEV" 0x110000 "$A_REST_LEN" "$RET/cur_a_rest.bin" >/dev/null || fail "SPI(KNL スロット A)の読み出し"
@@ -139,6 +163,30 @@ if ! have_state sys1; then
 	set_state sys1
 else
 	log "sys1: 済み(スキップ)"
+fi
+
+# ---------- 2b. NV(旧 HDD 無しの換装): 内蔵 HDD のレコードだけを今の HDD にした NV を書く ----------
+if [ "$NV_FIX" = 1 ]; then
+	if ! have_state nv; then
+		if [ "$cur" = "$NV_NEW_SHA256" ]; then
+			log "nv: 新しい NV が既に書かれている(スキップ)"
+		else
+			mkdir -p "$D/spi_backup"
+			if [ ! -f "$NVBK" ]; then
+				cp "$RET/nv_cur.bin" "$NVBK.tmp" && sync && mv "$NVBK.tmp" "$NVBK" || fail "元の NV のバックアップ($NVBK)"
+				log "nv: 元の NV を $NVBK に残した"
+			fi
+			log "nv: NV(内蔵 HDD の登録を今の HDD に)を書き込む"
+			"$MTDTOOL" flash "$MTD_NV_DEV" 0x0 "$RET/nv_new.bin" || fail "NV の書き込み"
+			"$MTDTOOL" dump "$MTD_NV_DEV" 0x0 0x2f0000 "$RET/nv_after.bin" >/dev/null || fail "NV の読み戻し"
+			cmp "$RET/nv_after.bin" "$RET/nv_new.bin" || fail "NV の読み戻しが書いたものと一致しない"
+			rm -f "$RET/nv_after.bin"
+		fi
+		rm -f "$RET/nv_cur.bin"
+		set_state nv
+	else
+		log "nv: 済み(スキップ)"
+	fi
 fi
 
 # ---------- 3. SPI(RFS 先頭 → BKNL → KNL 先頭の順。A を最後に) ----------
