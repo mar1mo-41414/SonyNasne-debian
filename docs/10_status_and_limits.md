@@ -63,7 +63,7 @@ HDD 復旧、SPI バックアップ・復元、NV など、公式の起動経路
 | **SPIフラッシュの読み出しバックアップ** | 書き込まず、HDDの `00550066.dlm` 差し替えだけで、nasne自身がSPIを読んでHDDに置く(原本ダンプとKNLスロット以外一致) | [docs/16](16_spi_backup_dlm.md) |
 | **SPIをバックアップへ戻す(`--mode restore`)** | バックアップから KNL / BKNL スロットだけを、違うときだけ書き戻す(消去→書き込み→読み戻し検証→再起動)。実機で、自作カーネル入りのバックアップから書き戻し・検証OK・再起動後に「一致」を確認 | [docs/16](16_spi_backup_dlm.md) |
 | **本体のNVとHDDの食い違い → NVリセット** | 原本のNVと(別に初期化した)HDDの組み合わせで、公式アプリが固まるのを再現。NVを空にすると復旧(公式はNVを作り直す)。`--mode nvreset` の `.dlm`(公式のHDD用)と `nasne-nvreset`(Debian用)で実機確認。`official-once` は、NVとHDDが揃っていれば動く。**ただし、NVを空にする(または古いNVを戻す)と、公式は既存の録画を録画として扱わなくなり、使用量から外れる**(観測。仕組みは未解明)。録画を持ち越す換装は、NVの登録表の内蔵HDDのレコードだけを書き換える([docs/30](30_hdd_swap_carry_recordings.md)) | [docs/16](16_spi_backup_dlm.md)、[docs/04](04_hdd_recovery_guide.md)、[docs/30](30_hdd_swap_carry_recordings.md) |
-| **HDD を換装して公式の録画を持ち越す** | PC で新 HDD を準備し(`nasne_hdd_rebuild.py swap`)、起動時に本体自身が NV の登録 HDD 表の内蔵 HDD のレコードだけを書き換える(SPI の取り外し・外付けの書き込み器は不要)。実機 2 台(SPI を外付け化した個体と、未改造の個体)で、250GB → 500GB の換装を含めて通し、録画の一覧の一致と再生(torne mobile・HBe)を確認。登録済みの外付け USB の登録も残る。別の本体の HDD の録画の持ち込み、小さい側への換装は未検証 | [docs/30](30_hdd_swap_carry_recordings.md) |
+| **HDD を換装して公式の録画を持ち越す** | PC で新 HDD を準備し(`nasne_hdd_rebuild.py swap`)、起動時に本体自身が NV の登録 HDD 表の内蔵 HDD のレコードだけを書き換える(SPI の取り外し・外付けの書き込み器は不要)。実機 2 台(SPI を外付け化した個体と、未改造の個体)で、250GB → 500GB の換装を含めて通し、録画の一覧の一致と再生(torne mobile・HBe)を確認。登録済みの外付け USB の登録も残る。**外付け USB に録った録画を別の外付けに持ち越すこと(`mkext`・`swap-ext`、NV の外付けのレコードだけを書き換える)も実機で通し検証済み**(約 1 分で起動、タイトル・使用量が一致、再起動後も保持、再生も確認)。別の本体の HDD の録画の持ち込み、小さい側への換装、容量の違う外付けは未検証 | [docs/30](30_hdd_swap_carry_recordings.md) |
 
 ### できないこと
 

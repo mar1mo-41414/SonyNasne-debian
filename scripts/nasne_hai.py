@@ -93,6 +93,25 @@ def device_identity(dev):
     return "ATA", model[:16], serial
 
 
+def usb_identity(dev):
+    """USB 接続の外付け HDD の (ベンダ, モデル, シリアル)。nasne は外付けを、USB デバイスの記述子
+    (Manufacturer / Product / SerialNumber の文字列)で見る(外付け SSD なら、製造元名 / 製品名 / USB 記述子のシリアル。
+    SATA の HDD のように "ATA" にはならない)。
+    PC では sysfs の USB デバイス(ブロックデバイスの親をたどった先)の manufacturer / product / serial と同じ。"""
+    import subprocess
+    name = os.path.basename(os.path.realpath(dev))
+    path = os.path.realpath(f"/sys/class/block/{name}")
+    while path and path != "/":
+        if all(os.path.exists(os.path.join(path, f)) for f in ("idVendor", "idProduct")):
+            rd = lambda f: open(os.path.join(path, f)).read().strip() if os.path.exists(os.path.join(path, f)) else ""
+            vendor, model, serial = rd("manufacturer"), rd("product"), rd("serial")
+            if not (vendor and model and serial):
+                raise SystemExit(f"エラー: {dev} の USB 記述子から manufacturer / product / serial を読めない({vendor!r}/{model!r}/{serial!r})。USB 接続のディスクでないか、記述子が空")
+            return vendor, model, serial
+        path = os.path.dirname(path)
+    raise SystemExit(f"エラー: {dev} は USB 接続のディスクではない(USB デバイスが sysfs に見つからない)")
+
+
 def cmd_show(a):
     for p in a.files:
         try:

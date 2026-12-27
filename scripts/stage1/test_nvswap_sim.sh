@@ -29,7 +29,7 @@ sed -n '/# nvswap_begin/,/# nvswap_end/p' "$ROOT/scripts/stage1/mngfix_hook.sh" 
 [ -s "$W/block.sh" ] || fail "フックに nvswap のブロックが無い"
 busybox sh -n "$W/block.sh" || fail "busybox sh の構文エラー"
 
-# --- 偽の NV の登録表を、実機と同じ形式で作る(旧 HDD OLDDISK0001 + 外付け USB の 2 レコード / 内蔵のみ) ---
+# --- 偽の NV の登録表を、実機と同じ形式で作る(旧 HDD OLDDISK0001 + 外付け USB の 2 レコード) ---
 python3 -I - "$ROOT" "$W/nv_template" <<'EOF'
 import os, struct, sys, zlib
 sys.path.insert(0, sys.argv[1] + "/scripts")
@@ -43,10 +43,11 @@ def rec(flag, name, fs, vendor, model, serial):
 def table(recs):
     plain = b"".join(recs); plain += b"\0" * (8192 - len(plain))
     return struct.pack("<I", zlib.crc32(plain) & 0xffffffff) + bytes(dc.NasneBlowfish().chain_encrypt(plain))
-internal = rec(1, "hdd0", "xfs", "ATA", "EXAMPLE MODEL00001", "OLDDISK0001")
-usb = rec(0, "", "vfat", "SSK", "SSK Storage", "DD564198838FE")
+internal = rec(1, "hdd0", "xfs", "ATA", "EXAMPLE MODEL000", "OLDDISK0001")
+usb = rec(0, "", "vfat", "Example USB", "Example USB Storage", "EXTOLD0001")
 open(out + "/10000100", "wb").write(table([internal, usb]))
-open(out + "/20000100", "wb").write(table([internal]))
+open(out + "/20000100", "wb").write(table([internal, usb]))          # 実機の NV は、2 つの表とも内蔵+外付けの 2 レコード
+open(out + "/10000102", "wb").write(table([internal]))               # (試験 11 用)内蔵だけの表
 open(out + "/10000101", "wb").write(table([]))
 open(out + "/20000101", "wb").write(table([]))
 open(out + "/10001100", "wb").write(b"\x01" * 260)
@@ -64,7 +65,7 @@ out=$(run_block "$W/sys1" "$W/nv")
 echo "$out" | grep -q "nvswap: 完了" || { echo "$out"; fail "1: 完了にならない"; }
 [ ! -e "$W/sys1/nvswap.request" ] && [ -f "$W/sys1/nvswap.done" ] || fail "1: request が done に改名されていない"
 "$W/mngfix" nvshow "$W/nv/10000100" | grep -q "シリアル='NEWDISK0001'" || fail "1: 10000100 が書き換わっていない"
-"$W/mngfix" nvshow "$W/nv/10000100" | grep -q "SSK Storage" || fail "1: 外付け USB の登録が消えた"
+"$W/mngfix" nvshow "$W/nv/10000100" | grep -q "Example USB Storage" || fail "1: 外付け USB の登録が消えた"
 "$W/mngfix" nvshow "$W/nv/20000100" | grep -q "モデル='EXAMPLE NEWMODEL'" || fail "1: 20000100 のモデルが違う"
 same "$W/nv/10000101" "$W/nv_template/10000101" && same "$W/nv/10001100" "$W/nv_template/10001100" || fail "1: 触らないはずのファイルが変わった"
 bk=$(ls -d "$W/sys1/spi_backup/nvswap_before_1") && same "$bk/10000100" "$W/nv_template/10000100" && same "$bk/20000100" "$W/nv_template/20000100" || fail "1: 書き換え前の保存が元と一致しない"
@@ -123,4 +124,44 @@ if [ "$(id -u)" != 0 ]; then
     same "$W/nv/10000100" "$W/nv_template/10000100" || fail "8: 元のファイルが変わった"
     ok "8. 書けないときは元のファイルを触らず、失敗扱い"
 fi
+# ===== 9. 外付けの換装: 内蔵はそのまま(すでに一致)で、外付け(vfat)のレコードだけが新しい USB HDD になる =====
+fresh; printf 'serial=OLDDISK0001\next-vendor=Example SSD\next-model=Example SSD\next-serial=EXTNEW0001\n' > "$W/sys1/nvswap.request"
+out=$(FAKE_MODEL="EXAMPLE MODEL000" FAKE_SERIAL=OLDDISK0001 run_block "$W/sys1" "$W/nv")
+echo "$out" | grep -q "nvswap: 完了" || { echo "$out"; fail "9: 完了にならない"; }
+echo "$out" | grep -q "外付けの登録も" || fail "9: 外付けの完了表示が無い"
+[ -f "$W/sys1/nvswap.done" ] && [ ! -e "$W/sys1/nvswap.request" ] || fail "9: request が done に改名されていない"
+"$W/mngfix" nvshow "$W/nv/10000100" | grep -q "ベンダ='Example SSD' モデル='Example SSD' シリアル='EXTNEW0001'" || fail "9: 10000100 の外付けが書き換わっていない"
+"$W/mngfix" nvshow "$W/nv/20000100" | grep -q "ベンダ='Example SSD' モデル='Example SSD' シリアル='EXTNEW0001'" || fail "9: 20000100 の外付けが書き換わっていない"
+"$W/mngfix" nvshow "$W/nv/10000100" | grep -q "名前='hdd0'.*シリアル='OLDDISK0001'" || fail "9: 内蔵のレコードが変わった"
+"$W/mngfix" nvshow "$W/nv/10000100" | grep -q "Example USB Storage" && fail "9: 古い外付けの登録が残った"
+same "$W/nv/10000101" "$W/nv_template/10000101" && same "$W/nv/10001100" "$W/nv_template/10001100" || fail "9: 触らないはずのファイルが変わった"
+ok "9. 外付けの換装(外付け vfat のレコードだけが新しい識別になり、内蔵・他のファイルはそのまま)"
+
+# ===== 10. 外付けの識別が一部しか無いリクエスト: 何も書かず、request は残る =====
+fresh; printf 'serial=OLDDISK0001\next-serial=EXTNEW0001\n' > "$W/sys1/nvswap.request"
+out=$(FAKE_MODEL="EXAMPLE NEWMODEL" FAKE_SERIAL=OLDDISK0001 run_block "$W/sys1" "$W/nv")      # モデルが NV の内蔵と違う(確認ループが書き込んでしまう不具合を検出するため)
+echo "$out" | grep -q "揃っていない" || { echo "$out"; fail "10: 不完全を検出しない"; }
+[ -f "$W/sys1/nvswap.request" ] && [ ! -e "$W/sys1/nvswap.done" ] || fail "10: request が消えた/done ができた"
+diff -r "$W/nv" "$W/nv_template" >/dev/null || fail "10: 不完全なリクエストで NV を書き換えた"
+ok "10. 外付けの識別が揃っていなければ何も書かない(request は残す)"
+
+# ===== 11. 外付けのレコードが無い表(内蔵だけ)が混じる: 失敗扱い(request は残す) =====
+fresh; printf 'serial=OLDDISK0001\next-vendor=V\next-model=M\next-serial=S1\n' > "$W/sys1/nvswap.request"; cp "$W/nv_template/10000102" "$W/nv/10000100"; cp "$W/nv_template/10000102" "$W/nv/20000100"
+out=$(FAKE_MODEL="EXAMPLE MODEL000" FAKE_SERIAL=OLDDISK0001 run_block "$W/sys1" "$W/nv")
+echo "$out" | grep -q "nvswap: 失敗" || { echo "$out"; fail "11: 外付けのレコードが無いのに失敗にならない"; }
+[ -f "$W/sys1/nvswap.request" ] || fail "11: request が消えた"
+ok "11. どちらの表にも外付けのレコードが無ければ失敗扱い"
+
+# ===== 12. 外付けのレコードが片方の表にしか無い(実機の NV はこうなる): 無い表はそのまま、ある表だけ書き換えて完了 =====
+fresh; printf 'serial=OLDDISK0001\next-vendor=Example SSD\next-model=Example SSD\next-serial=EXTNEW0001\n' > "$W/sys1/nvswap.request"; cp "$W/nv_template/10000102" "$W/nv/10000100"
+out=$(FAKE_MODEL="EXAMPLE MODEL000" FAKE_SERIAL=OLDDISK0001 run_block "$W/sys1" "$W/nv")
+echo "$out" | grep -q "nvswap: 完了" || { echo "$out"; fail "12: 完了にならない"; }
+same "$W/nv/10000100" "$W/nv_template/10000102" || fail "12: 外付けのレコードが無い表を書き換えた"
+"$W/mngfix" nvshow "$W/nv/20000100" | grep -q "ベンダ='Example SSD' モデル='Example SSD' シリアル='EXTNEW0001'" || fail "12: 外付けのある表が書き換わっていない"
+[ -f "$W/sys1/nvswap.done" ] && [ ! -e "$W/sys1/nvswap.request" ] || fail "12: request が done に改名されていない"
+cp -r "$W/nv" "$W/nv_after12"; printf 'serial=OLDDISK0001\next-vendor=Example SSD\next-model=Example SSD\next-serial=EXTNEW0001\n' > "$W/sys1/nvswap.request"
+out=$(FAKE_MODEL="EXAMPLE MODEL000" FAKE_SERIAL=OLDDISK0001 run_block "$W/sys1" "$W/nv")
+echo "$out" | grep -q "nvswap: 完了" || { echo "$out"; fail "12: 同じ依頼の再実行(すでに一致)が完了にならない"; }
+diff -r "$W/nv" "$W/nv_after12" >/dev/null || fail "12: すでに一致なのに NV が変わった"
+ok "12. 外付けのレコードが片方の表にしか無くても、ある表だけ書き換えて完了(すでに一致なら何も変えず完了)"
 echo "すべて OK"

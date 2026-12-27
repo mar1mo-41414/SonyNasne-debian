@@ -41,7 +41,7 @@
 | 2TB 以上 | ❓(XFSの `agcount` は容量で変える。[docs/04](04_hdd_recovery_guide.md)) |
 | 別のメーカー(WD・Seagate・Toshiba など) | 🟡 **Seagate ST1000LM035(1TB)で、Debian 直起動・地デジ・Mirakurun / EPGStation まで動いた報告あり**(Issue #7)。ほかのメーカー・型番は❓: **`.hai`(HDD登録情報)が、型番とシリアルの先頭を使う**ので、型番の長さや書式が違うと合わない可能性 |
 | 500GB(東芝 MQ01ABF050)で、`mkdisk`→`phase1`→(`p3init` が拒否→`mkdisk --p3-only`)→`final`→`p3init`→(NV食い違い→`nvreset`)→公式 v2.60 起動(HDD登録済み) | ✅ 実機の通しで確認(別の人の報告と同じ症状を再現して、手順を修正) |
-| USB 外付け(公式で登録した SSD 256GB、vfat) | ✅ 公式での登録、HDD 換装後も登録が残る([docs/30](30_hdd_swap_carry_recordings.md))。❓ 外付けにある録画の持ち越しは未検証 |
+| USB 外付け(公式で登録した SSD 256GB、vfat) | ✅ 公式での登録、HDD 換装後も登録が残る、外付けにある録画を別の外付けに持ち越し(SSD 同士、同容量。[docs/30 §8](30_hdd_swap_carry_recordings.md))。❓ 容量の違う外付け・1TB 以上・USB メモリは未検証 |
 | SMR のHDD | ❓ |
 
 ## 3. 機能(作者の環境での状況)
@@ -54,7 +54,7 @@
 | 【新】 新しいカーネル(6.12)の機能(SPI からの単独起動、地デジ・LED・電源・USB・スワップ) | ✅(作者の機体。BS/CS は作者の環境では未検証) | [docs/22](22_new_kernel_612.md) |
 | 【新】 6.12 での地デジ連続録画(1 本、4 時間、負荷つき) | ✅(作者の機体。**この試験は、Issue #34 の破損(開始コードの欠落。CC は乱れない)を検出できない方法だった**。修正後の検査は [docs/10](10_status_and_limits.md)。映像・音声・PCR に欠落なし、TEI・スクランブル 0。EIT の起動時の欠落とデータ放送の CC 1 件あり。巡回が加わる条件・数日規模は未確認) | [docs/22 §9](22_new_kernel_612.md#9-連続録画の安定性地デジ1本4時間2026-10-27作者の1台) |
 | 【OFW】 SPIの復元(`--mode restore`) | ✅ | [docs/16](16_spi_backup_dlm.md) |
-| 【OFW】 **HDD を換装して公式の録画を持ち越す**(`swap`+起動時の NV の登録 HDD 表の書き換え) | ✅ 実機 2 台(SPI 外付け化の個体と、未改造の個体)。250GB → 500GB を含む。録画の一覧の一致と再生(torne mobile・HBe)を確認。登録済みの外付け USB の登録も残った。❓ 別の本体の HDD の持ち込み・小さい側への換装 | [docs/30](30_hdd_swap_carry_recordings.md) |
+| 【OFW】 **HDD を換装して公式の録画を持ち越す**(`swap`+起動時の NV の登録 HDD 表の書き換え) | ✅ 実機 2 台(SPI 外付け化の個体と、未改造の個体)。250GB → 500GB を含む。録画の一覧の一致と再生(torne mobile・HBe)を確認。登録済みの外付け USB の登録も残った。外付けの換装(§8、未改造の個体)も確認。❓ 別の本体の HDD の持ち込み・小さい側への換装 | [docs/30](30_hdd_swap_carry_recordings.md) |
 | 【新】 **Debian 12 → 公式 v2.60 へ戻す**(HDD も外付けの機器も不要。`--spi-from-official` で SPI のバックアップ無しも) | ✅ 実機 2 台(SPI 外付け化の個体と、未改造の個体)。戻したあとの再変換も確認 | [docs/29](29_return_to_official.md)、[USER_GUIDE](release/USER_GUIDE.md) |
 | 【旧】 Debian直起動(`embed`・`image`) | ✅ / 🟡 別の人の報告あり(公式で稼働していたHDDの `00550066.dlm` を上書きして成功) | [docs/13](13_full_setup_from_official_hdd.md) |
 | 【旧】 Debian直起動(`embed`・`format`、`p3` モード) | ✅ | 同上 |

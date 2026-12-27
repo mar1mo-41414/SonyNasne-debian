@@ -60,12 +60,18 @@
 		#        公式は NV に覚えている HDD と実際の HDD が食い違うと、起動の約 40 秒後に固まる。録画の入った別 HDD へ換装するとき、
 		#        PC の `nasne_hdd_rebuild.py swap` が sys1 に nvswap.request(中身は serial=<新 HDD のシリアル>)を置く。
 		#        いま挿してある HDD のシリアルがそれと一致するときだけ、表の内蔵 HDD のレコード(ほかの登録はそのまま)を書き換え、
-		#        nvswap.done に改名する(1 回だけ)。SPI を取り外す必要はない。書き換え前の 2 ファイルは sys1 の spi_backup/ に残す ---
+		#        nvswap.done に改名する(1 回だけ)。SPI を取り外す必要はない。書き換え前の 2 ファイルは sys1 の spi_backup/ に残す。
+		#        外付け USB の HDD を新しいものへ換えて録画を持ち越すときは、リクエストに ext-vendor= / ext-model= / ext-serial= も入る
+		#        (PC の `nasne_hdd_rebuild.py swap-ext`。serial= は、挿してある内蔵 HDD のシリアル=この本体の内蔵 HDD)。そのときは表の外付け(vfat)の
+		#        レコードも書き換える。外付け HDD は USB で、このフックの時点では見えないことがあるので、挿してあるかは確かめない ---
 		# nvswap_begin
 		if [ -f $D/nvswap.request ]; then
 			NVD=${NVD:-/var/opt/dtvtuner/nv/ffs}
 			HD=${HD:-/dev/sda}
 			want=$(sed -n 's/^serial=//p' $D/nvswap.request | head -n 1)
+			ev=$(sed -n 's/^ext-vendor=//p' $D/nvswap.request | head -n 1)
+			em=$(sed -n 's/^ext-model=//p' $D/nvswap.request | head -n 1)
+			es=$(sed -n 's/^ext-serial=//p' $D/nvswap.request | head -n 1)
 			serial=$(hdparm -I $HD 2>/dev/null | awk '/Serial Number/ { print $3 }')
 			model=$(hdparm -I $HD 2>/dev/null | awk -F: '/Model Number/ { sub(/^[ \t]+/, "", $2); print substr($2, 1, 16) }')
 			echo "nvswap: リクエストあり(期待シリアル='$want' 実際のシリアル='$serial' モデル='$model')"
@@ -86,23 +92,60 @@
 				echo "nvswap: 書き換え前の登録表:"
 				for t in 10000100 20000100; do echo " $t"; $MF nvshow $NVD/$t; done
 				ok=1
-				for t in 10000100 20000100; do
-					$MF nvreg $NVD/$t ATA "$model" "$serial"
-					rc=$?
-					echo "nvswap: nvreg $t rc=$rc"
-					case $rc in 0|10) ;; *) ok=0 ;; esac
-				done
+				extapplied=0
+				extmatched=0
+				if [ -n "$ev$em$es" ] && { [ -z "$ev" ] || [ -z "$em" ] || [ -z "$es" ]; }; then
+					echo "nvswap: ext-vendor / ext-model / ext-serial が揃っていない → 何もしない(リクエストは残す)"
+					ok=0
+				fi
+				if [ $ok -eq 1 ]; then
+					for t in 10000100 20000100; do
+						$MF nvreg $NVD/$t ATA "$model" "$serial"
+						rc=$?
+						echo "nvswap: nvreg $t rc=$rc"
+						case $rc in 0|10) ;; *) ok=0 ;; esac
+						if [ -n "$es" ]; then
+							# 外付けのレコードは、2 ファイルの片方にしか無いことがある(実機で確認。登録・解除のたびに片方ずつ書くらしい)。
+							# レコードが無いファイル(rc=3)はそのままにして、どれか 1 つに適用できれば成功とする
+							$MF nvregext $NVD/$t "$ev" "$em" "$es"
+							rc=$?
+							echo "nvswap: nvregext $t rc=$rc"
+							case $rc in
+								0|10) extapplied=1 ;;
+								3) echo "nvswap: $t には外付けのレコードが無い(そのまま)" ;;
+								*) ok=0 ;;
+							esac
+						fi
+					done
+					if [ -n "$es" ] && [ $extapplied -eq 0 ]; then
+						echo "nvswap: どちらの表にも外付けのレコードが無い(外付けが登録されていない?) → 失敗扱い"
+						ok=0
+					fi
+				fi
 				sync
-				# 書き込み後に読み直して、2 つとも新しい HDD と一致していることを確かめる(一致なら rc=10)
-				for t in 10000100 20000100; do
-					$MF nvreg $NVD/$t ATA "$model" "$serial" > /dev/null 2>&1
-					[ $? -eq 10 ] || ok=0
-				done
+				# 書き込みがすべて成功したときだけ、読み直して、新しい HDD と一致していることを確かめる(一致なら rc=10)。
+				# (nvreg / nvregext は一致していなければ書き換えるので、書き込みを飛ばした・失敗したときに確認で書いてはいけない)
+				if [ $ok -eq 1 ]; then
+					for t in 10000100 20000100; do
+						$MF nvreg $NVD/$t ATA "$model" "$serial" > /dev/null 2>&1
+						[ $? -eq 10 ] || ok=0
+						if [ -n "$es" ]; then
+							$MF nvregext $NVD/$t "$ev" "$em" "$es" > /dev/null 2>&1
+							case $? in
+								10) extmatched=1 ;;
+								3) ;;
+								*) ok=0 ;;
+							esac
+						fi
+					done
+					[ -n "$es" ] && [ $extmatched -eq 0 ] && ok=0
+				fi
 				if [ $ok -eq 1 ]; then
 					echo "nvswap: 完了(NV の登録 HDD を $model / $serial にした)"
+					[ -n "$es" ] && echo "nvswap: 外付けの登録も '$ev' / '$em' / $es にした"
 					for t in 10000100 20000100; do echo " $t"; $MF nvshow $NVD/$t; done
 					mv $D/nvswap.request $D/nvswap.done
-					echo "applied $(date 2>/dev/null) serial=$serial model=$model" >> $D/nvswap.done
+					echo "applied $(date 2>/dev/null) serial=$serial model=$model ext-serial=$es" >> $D/nvswap.done
 				else
 					echo "nvswap: 失敗(リクエストは残す。元の登録表は $BK にある)"
 				fi

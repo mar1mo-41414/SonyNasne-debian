@@ -28,6 +28,12 @@ v1.00 は初期化できる。そこで「v1.00で1回起動してp3を初期化
                                                 HDD換装で録画を持ち越す(docs/30)。新HDD(mkdisk --p3 xfs 直後)に、onepass の自己修復版 dlm・p3の初期構造・
                                                 旧HDDの録画(p3 の 00000015 と 00000021)を作り、sys1 に nvswap.request を置く。nasneの初回起動で、起動フックが
                                                 本体のNV(登録HDDの表)を新HDDに書き換える(SPIを外す必要はない)。録画は旧HDDのまま残る(旧HDDは読み取りだけ)
+  mkext <デバイス> --serial <USBシリアル>      USB の外付けHDDを、nasne の外付けと同じ作り(ディスク全体が FAT32。mkfs.fat -F 32)に作り直す。**全消去**。
+                                                誤爆防止のため、USB 記述子のシリアル(`lsblk -dno SERIAL` ではなく、--serial に出る値)を渡す
+  swap-ext <公式.dlm> --old-ext <旧外付けのマウント先> --new-ext <新外付けのマウント先(mkext 直後)> --sys1 <内蔵HDDのsys1>
+                                                外付けHDDを新しいものへ換えて、公式の録画を持ち越す(docs/30 §8)。旧外付けの録画(00000015・00000021・share)を新外付けへ写し(旧外付けは、マウント先のほか、PC に退避したコピーでもよい)、
+                                                新外付け用の .hai を作り、内蔵HDDの sys1 に自己修復版 dlm と nvswap.request(外付けの識別つき)を置く。
+                                                nasneの初回起動で、起動フックが本体のNVの外付けのレコードを新外付けに書き換える。旧外付けは読み取りだけ
   v100 <v1.00の00550066.dlm> <sys1ディレクトリ>  記事の方式でsys1を作る(00550066.dlm、55006600/00550066.dlm、148バイトのゼロの00110022.dlm)。
                                                 nasneで2回起動(1回目はREC/LAN高速点滅で電源を抜く)すると、v1.00が起動してp3も初期化される。
                                                 そのあと final(v2.60)に置き換えれば、v1.00のまま使わず v2.60 に戻せる
@@ -237,6 +243,155 @@ def cmd_swap(a):
     print(f"{req}: 換装リクエストを置きました(シリアル {serial})")
     print("次: 旧HDD・新HDDとも安全にアンマウントして、新HDDを nasne に入れて電源を入れる。")
     print("    初回の起動で、nasne自身が本体のNV(登録HDDの表)を新HDDに書き換えます(SPIを外す必要はありません)。結果は新HDDの sys1 の mngfix.log に残ります。")
+
+
+def _usb_disk_for(path):
+    """マウント先 → それが載っている USB ディスク全体のデバイスと、その USB 記述子の識別"""
+    import nasne_hai
+    d = _disk_of(path)
+    return d, nasne_hai.usb_identity(d)
+
+
+def _ext_tree_info(root, names):
+    """FAT 向け: {相対パス: (種別, サイズ)} と合計(FAT には権限・所有者が無く、更新時刻も 2 秒刻みなので、種別とサイズだけを比べる)"""
+    info, total = {}, 0
+    for n in names:
+        base = os.path.join(root, n)
+        if not os.path.isdir(base):
+            continue
+        info[n] = ("d", 0)
+        for dp, dns, fns in os.walk(base):
+            for e in dns:
+                info[os.path.relpath(os.path.join(dp, e), root)] = ("d", 0)
+            for e in fns:
+                full = os.path.join(dp, e)
+                sz = os.path.getsize(full)
+                info[os.path.relpath(full, root)] = ("f", sz)
+                total += sz
+    return info, total
+
+
+EXT_NAMES = ("00000015", "00000021", "share")   # 外付けの p3 相当(録画の本体と状態。share は nasne が作る共有用の空ディレクトリ)
+
+
+def cmd_mkext(a):
+    import subprocess
+    import nasne_hai
+    dev = a.device
+    if not os.path.exists(dev):
+        sys.exit(f"エラー: {dev} が無い")
+    info = subprocess.run(["lsblk", "-dno", "TYPE,SIZE,MODEL", dev], capture_output=True, text=True).stdout.split()
+    if not info or info[0] != "disk":
+        sys.exit(f"エラー: {dev} はディスク全体ではない(区画ではなく /dev/sdX を指定)")
+    vendor, model, serial = nasne_hai.usb_identity(dev)
+    if serial != a.serial:
+        sys.exit(f"エラー: シリアルが違う。{dev} は USB『{vendor} / {model}』、シリアル『{serial}』。`--serial {serial}` で確認済みと示してください")
+    mounted = [l for l in _run(["lsblk", "-no", "MOUNTPOINT", dev]).split() if l]
+    if mounted:
+        sys.exit(f"エラー: マウント中の区画がある: {mounted}(デスクトップが自動マウントしていないか確認し、アンマウントしてください)")
+    root_src = _run(["findmnt", "-no", "SOURCE", "/"]).strip()
+    if root_src.startswith(dev):
+        sys.exit("エラー: システムのディスクです")
+    size = int(_run(["lsblk", "-bdno", "SIZE", dev]).strip())
+    sectors = size // 512
+    print(f"{dev}: USB『{vendor} / {model}』シリアル {serial} ({size / 1e9:.0f}GB) を全消去して、nasne の外付け用(ディスク全体が FAT32)に作り直します")
+    _run(["wipefs", "-a", dev])
+    with open(dev, "r+b") as f:
+        f.write(b"\0" * (4 << 20))                                   # 先頭 4MB(区画表・旧署名)
+        f.seek(size - (4 << 20))
+        f.write(b"\0" * (4 << 20))                                   # 末尾 4MB(GPT のバックアップ)
+    _run(["partprobe", dev])
+    r = subprocess.run(["mkfs.fat", "-F", "32", dev], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"エラー: mkfs.fat に失敗: {r.stderr.strip()}")
+    _run(["partprobe", dev])
+    print(f"完了: {sectors} セクタ全体を FAT32 にしました(mkfs.fat -F 32。ディスク全体・疑似 MBR 付き。公式の外付けはこの作り)。")
+    print("次: マウントして swap-ext(デスクトップの自動マウントは、先にアンマウントすること)")
+
+
+def cmd_swap_ext(a):
+    import datetime
+    import subprocess
+    import nasne_hai
+    old, new, sys1 = (os.path.abspath(x) for x in (a.old_ext, a.new_ext, a.sys1))
+    if os.geteuid() != 0:
+        sys.exit("エラー: root で実行してください。例: sudo python3 scripts/nasne_hdd_rebuild.py swap-ext ...")
+    need_mounted(sys1, "sys1"); need_mounted(new, "p3")
+    staged = not os.path.ismount(old)        # 旧外付けは、マウント先でも、PC に退避したコピー(USB ポートが足りず 3 台同時に挿せないとき)でもよい
+    if staged and not os.path.isdir(old):
+        sys.exit(f"エラー: 旧外付け {old} がディレクトリではない")
+    # --- 旧外付け: 録画と、この本体の登録情報(.hai)があること ---
+    for n in ("00000000.hai", "00000015", "00000021"):
+        if not os.path.exists(os.path.join(old, n)):
+            sys.exit(f"エラー: 旧外付け ({old}) に {n} が無い。公式FWで録画していた外付けHDDのマウント先を指定してください")
+    st, calc, _, f = nasne_hai.decode(open(os.path.join(old, "00000000.hai"), "rb").read())
+    if st != calc:
+        sys.exit("エラー: 旧外付けの 00000000.hai の検査和が合わない(壊れている)")
+    chipid = f["chipid"].decode() if isinstance(f["chipid"], bytes) else f["chipid"]
+    old_serial = f["serial"].decode() if isinstance(f["serial"], bytes) else f["serial"]
+    # --- 内蔵HDD: sys1 の持ち主(この本体の内蔵HDD)と、個体 ID が旧外付けと同じこと ---
+    dsys, dnew = _disk_of(sys1), _disk_of(new)
+    dold = None if staged else _disk_of(old)
+    if len({d for d in (dsys, dnew, dold) if d}) != (2 if staged else 3):
+        sys.exit(f"エラー: sys1 ({dsys})・新外付け ({dnew})" + ("" if staged else f"・旧外付け ({dold})") + " は、すべて別のディスクのはず(取り違えていないか確認)")
+    mng = os.path.join(sys1, "00110022.dlm")
+    if os.path.exists(mng):
+        r = dlm_mng.parse(open(mng, "rb").read())
+        if r["chipid"].hex() != chipid:
+            sys.exit(f"エラー: 内蔵HDD の個体 ID ({r['chipid'].hex()}) が、旧外付けの個体 ID ({chipid}) と違う。別の本体の外付けです(未対応。録画を持ち込めません)")
+        print(f"個体 ID 一致({chipid})。内蔵HDD と旧外付けは同じ本体のものです")
+    else:
+        print(f"注意: sys1 に 00110022.dlm が無く、個体 ID を照合できない(旧外付けの個体 ID は {chipid})。同じ本体の内蔵HDD であることを確認してください")
+    ivendor, imodel, iserial = nasne_hai.device_identity(dsys)
+    vendor, model, serial = nasne_hai.usb_identity(dnew)
+    if serial == old_serial:
+        sys.exit(f"エラー: 新外付けのシリアル({serial})が旧外付けの .hai のシリアルと同じ。同じ外付けでは換装にならない")
+    leftover = [n for n in os.listdir(new) if not n.startswith(".") and n != "System Volume Information"]
+    if leftover:
+        sys.exit(f"エラー: 新外付け ({new}) が空ではない({leftover[:3]})。mkext 直後の空の FAT32 だけに使えます(録画を守るため)")
+    oinfo, total = _ext_tree_info(old, EXT_NAMES)
+    big = [k for k, v in oinfo.items() if v[0] == "f" and v[1] >= (4 << 30) - 1]
+    if big:
+        sys.exit(f"エラー: FAT32 の 1 ファイル 4GiB 未満の制限を超えるファイルがある({big[0]})")
+    free = shutil.disk_usage(new).free
+    nfiles = sum(1 for v in oinfo.values() if v[0] == "f")
+    print(f"旧外付け{'(PC に退避したコピー)' if staged else ''}: シリアル {old_serial}、個体ID {chipid}、{nfiles} ファイル / {total / 1e9:.2f} GB")
+    print(f"新外付け: {dnew}  USB『{vendor} / {model}』シリアル {serial}、空き {free / 1e9:.1f} GB")
+    print(f"内蔵HDD: {dsys}  {imodel} / シリアル {iserial}(sys1 の持ち主)")
+    if total + (64 << 20) > free:
+        sys.exit("エラー: 新外付けの空きが足りない")
+    # --- 1. 録画の本体(00000015)・状態(00000021)・share を、旧外付けからそのまま写す ---
+    print(f"録画を写しています({total / 1e9:.2f} GB)...")
+    t0 = datetime.datetime.now()
+    r = subprocess.run(["rsync", "-rt", "--no-perms", "--no-owner", "--no-group"] + [os.path.join(old, n) for n in EXT_NAMES if os.path.exists(os.path.join(old, n))] + [new + "/"])
+    if r.returncode != 0:
+        sys.exit("エラー: 録画のコピーに失敗した(rsync)。新外付けは途中の状態。mkext で作り直してください")
+    subprocess.run(["sync", "-f", new], check=False)
+    print(f"  コピー完了({(datetime.datetime.now() - t0).total_seconds():.0f} 秒)。照合します...")
+    ninfo, _ = _ext_tree_info(new, EXT_NAMES)
+    bad = [k for k in oinfo if ninfo.get(k) != oinfo[k]] + [k for k in ninfo if k not in oinfo]
+    if bad:
+        sys.exit(f"エラー: コピーの照合で {len(bad)} 件が一致しない(例: {bad[0]})。mkext で作り直してください")
+    print(f"  ファイル構成・サイズが一致({len(oinfo)} 項目)")
+    if a.checksum:
+        print("  全ファイルの sha256 を照合します(時間がかかります)...")
+        for k, v in oinfo.items():
+            if v[0] == "f" and _sha256_of(os.path.join(old, k)) != _sha256_of(os.path.join(new, k)):
+                sys.exit(f"エラー: {k} の内容が一致しない")
+        print("  sha256 一致")
+    # --- 2. 新外付けの .hai(個体 ID は旧外付けと同じ=同じ本体の外付け。識別は USB 記述子) ---
+    for n in nasne_hai.NAMES:
+        open(os.path.join(new, n), "wb").write(nasne_hai.encode(chipid.lower(), vendor, model, serial))
+    # --- 3. 内蔵HDD の sys1: 自己修復版(起動フック入り)の 00550066.dlm と、NV 書き換えの依頼 ---
+    cmd_onepass(argparse.Namespace(package=a.package, sys1=sys1, mngfix=a.mngfix))
+    req = os.path.join(sys1, "nvswap.request")
+    with open(req, "w") as fp:
+        fp.write(f"serial={iserial}\nmodel={imodel}\next-vendor={vendor}\next-model={model}\next-serial={serial}\nold-ext-serial={old_serial}\n"
+                 f"created={datetime.datetime.now().isoformat(timespec='seconds')}\n")
+    subprocess.run(["sync", "-f", sys1], check=False)
+    print(f"{req}: 外付け換装リクエストを置きました(内蔵 {iserial}、新外付け {serial})")
+    print("次: 3 つとも安全にアンマウントし、内蔵HDD を nasne に戻し、新外付けを背面の USB に挿して電源を入れる。")
+    print("    初回の起動で、nasne自身が本体のNV(登録表)の外付けのレコードを新外付けに書き換えます(SPIを外す必要はありません)。結果は内蔵HDD の sys1 の mngfix.log に残ります。")
 
 
 def cmd_read_id(a):
@@ -457,6 +612,8 @@ def main():
     p = sub.add_parser("onepass"); p.add_argument("package"); p.add_argument("sys1"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)")
     p = sub.add_parser("final"); p.add_argument("package"); p.add_argument("sys1"); p.add_argument("--chipid", required=True)
     p = sub.add_parser("swap"); p.add_argument("package"); p.add_argument("--old-p3", required=True, help="旧HDD(録画の入った公式FWのHDD)の p3 のマウント先(読み取りだけ)"); p.add_argument("--sys1", required=True, help="新HDDの sys1 のマウント先"); p.add_argument("--p3", required=True, help="新HDDの p3 のマウント先(mkdisk --p3 xfs 直後の空のXFS)"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)"); p.add_argument("--checksum", action="store_true", help="コピー後に全ファイルの sha256 も照合する(時間がかかる)")
+    p = sub.add_parser("mkext"); p.add_argument("device"); p.add_argument("--serial", required=True, help="USB 記述子のシリアル(誤爆防止。sysfs の serial / ls /dev/disk/by-id の usb-… の末尾)")
+    p = sub.add_parser("swap-ext"); p.add_argument("package"); p.add_argument("--old-ext", required=True, help="旧外付け(録画の入った公式FWの外付けHDD)のマウント先(読み取りだけ)"); p.add_argument("--new-ext", required=True, help="新外付けのマウント先(mkext 直後の空の FAT32)"); p.add_argument("--sys1", required=True, help="この本体の内蔵HDD の sys1 のマウント先"); p.add_argument("--mngfix", help="ビルド済みの mngfix(省略時は mipsel-linux-gnu-gcc でソースからビルド)"); p.add_argument("--checksum", action="store_true", help="コピー後に全ファイルの sha256 も照合する(時間がかかる)")
     p = sub.add_parser("verify"); p.add_argument("sys1")
     p = sub.add_parser("v100"); p.add_argument("dlm"); p.add_argument("sys1")
     p = sub.add_parser("p3init"); p.add_argument("p3"); p.add_argument("--chipid", required=True); p.add_argument("--device", required=True)
@@ -464,7 +621,7 @@ def main():
     p = sub.add_parser("mkdisk"); p.add_argument("device"); p.add_argument("--serial", required=True); p.add_argument("--p3", choices=["xfs", "raw", "none"], default="xfs", help="xfs=XFSを作る / raw=区画だけ作って未初期化(onepassで本体が初期化) / none=区画を作らない"); p.add_argument("--p3-only", action="store_true", help="p3(XFS)だけ作り直す(sys1・sys2は消さない)")
     a = ap.parse_args()
     globals()["ALLOW_UNMOUNTED"] = a.allow_unmounted
-    {"phase1": cmd_phase1, "onepass": cmd_onepass, "read-id": cmd_read_id, "final": cmd_final, "swap": cmd_swap, "verify": cmd_verify, "v100": cmd_v100, "mkdisk": cmd_mkdisk, "hai": cmd_hai, "p3init": cmd_p3init}[a.cmd](a)
+    {"phase1": cmd_phase1, "onepass": cmd_onepass, "read-id": cmd_read_id, "final": cmd_final, "swap": cmd_swap, "swap-ext": cmd_swap_ext, "mkext": cmd_mkext, "verify": cmd_verify, "v100": cmd_v100, "mkdisk": cmd_mkdisk, "hai": cmd_hai, "p3init": cmd_p3init}[a.cmd](a)
 
 
 if __name__ == "__main__":

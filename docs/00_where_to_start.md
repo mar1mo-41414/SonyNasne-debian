@@ -31,7 +31,7 @@
 > 層: 【OFW】
 | したいこと | 手順書 | 前提・注意 |
 |---|---|---|
-| **HDD を換装して、公式の録画を持ち越す**(旧 HDD は読み取りだけ。容量が大きい HDD へ) | [docs/30](30_hdd_swap_carry_recordings.md) | PC で新 HDD を準備する(`nasne_hdd_rebuild.py swap`)。**SPI の取り外し・外付けの書き込み器は不要**(本体が起動時に NV の登録 HDD 表を自分で書き換える)。録画の再生まで実機で確認済み。別の本体の HDD の持ち込みは未検証 |
+| **HDD を換装して、公式の録画を持ち越す**(旧 HDD は読み取りだけ。容量が大きい HDD へ) | [docs/30](30_hdd_swap_carry_recordings.md) | PC で新 HDD を準備する(`nasne_hdd_rebuild.py swap`)。**SPI の取り外し・外付けの書き込み器は不要**(本体が起動時に NV の登録 HDD 表を自分で書き換える)。録画の再生まで実機で確認済み。**外付け USB に録画しているときの外付けの換装も可**(同じ docs/30 の §8)。別の本体の HDD の持ち込みは未検証 |
 | HDD 全損機を、新しい HDD で純正のまま復旧する | [docs/04](04_hdd_recovery_guide.md) | HDD の区画作成とファイルのコピーだけ。SPI の吸い出しも v1.00 も不要(公式 v2.60 で足りる)。他のファーム版数は同ドキュメントの末尾 |
 | HDD を入れ替えたら純正が固まる/起動しない | [docs/16](16_spi_backup_dlm.md) の「本体の NV を空にする」(`--mode nvreset`) | 本体の NV と HDD の食い違いの復旧。**NV を空にすると、既存の録画が使用量から外れます**(録画ファイルは残ったまま)。録画を持ち越したい換装は、上の `swap`([docs/30](30_hdd_swap_carry_recordings.md)) |
 | p3(録画領域)の初期構造・`.hai` を知りたい | [docs/15](15_p3_structure_and_hai.md) | 復旧の理屈 |

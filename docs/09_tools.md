@@ -54,7 +54,7 @@ python3 scripts/dlm_mng.py selftest <00110022.dlm>                              
 
 > 層: 【OFW】
 
-[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)/ **`swap`(HDD を換装して、旧HDDの公式の録画を新HDDへ持ち越す。新HDDに自己修復版 `00550066.dlm`・p3の初期構造・旧HDDの録画・`nvswap.request` を作り、起動時に本体が NV の登録HDD表の内蔵HDDのレコードだけを書き換える。SPI の取り外しも外付けの書き込み器も不要。[docs/30](30_hdd_swap_carry_recordings.md))**。
+[docs/04](04_hdd_recovery_guide.md) の手順用。`mkdisk`(HDDを作り直す。`--p3 raw` で p3 は未初期化)/ **`onepass`(1回の起動で済む自己修復版 `00550066.dlm` を置く。推奨。`mngfix.c` と `mngfix_dlm.py` を使う)** / `phase1` / `read-id` / `final` / `p3init`(p3の初期構造を作る)/ `verify` / `v100`(v1.00方式用)/ **`swap`(HDD を換装して、旧HDDの公式の録画を新HDDへ持ち越す。新HDDに自己修復版 `00550066.dlm`・p3の初期構造・旧HDDの録画・`nvswap.request` を作り、起動時に本体が NV の登録HDD表の内蔵HDDのレコードだけを書き換える。SPI の取り外しも外付けの書き込み器も不要。[docs/30](30_hdd_swap_carry_recordings.md))** / **`mkext`・`swap-ext`(外付け USB に録画しているとき、外付けを新しいものに換えて録画を持ち越す。`mkext` は外付けをディスク全体 FAT32 に作り直し、`swap-ext` は録画を写して新しい外付け用の `.hai` と `nvswap.request`(外付けの識別つき)を作る。docs/30 §8)**。
 
 ### `ofwreturn/stage_return_ofw.py` — Debian 12 配布版から公式 v2.60 へ戻す
 

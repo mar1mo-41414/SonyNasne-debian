@@ -23,6 +23,8 @@
  *   mngfix nvshow <登録表>                          本体のNV(SPIのjffs2)にある「登録HDDの表」(10000100 / 20000100)の中身を表示。読めなければ終了コード 2
  *   mngfix nvreg <登録表> <ベンダ> <モデル> <シリアル>  登録表の内蔵HDD(hdd0 / xfs)のレコードを、いま挿してあるHDDに書き換える(HDD換装で録画を持ち越すとき。
  *                                                  docs/30 の登録表の書き換え。他のレコード(外付けUSBの登録など)はそのまま)。
+ *   mngfix nvregext <登録表> <ベンダ> <モデル> <シリアル>  登録表の外付けHDD(FS が vfat のレコード。内蔵の hdd0 / xfs ではない)を書き換える
+ *                                                  (外付けHDDを新しいものへ換えて、外付けの録画を持ち越すとき。内蔵や他のレコードはそのまま)。
  *                                                  一時ファイルに書いて rename する(途中で電源が落ちても元のファイルか新しいファイルのどちらか)。
  *                                                  終了コード 0=書き換えた, 10=すでに一致(何もしない), 2=読めない/CRC不一致, 3=内蔵HDDのレコードが無い, 4=2個以上ある, 5=書けない
  *   mngfix selftest                                自己検査(暗号の往復)
@@ -374,6 +376,23 @@ static int nv_find(const uint8_t *plain, int plen, int *at)
 	return hits;
 }
 
+/* 外付けHDDのレコード(空でなく、内蔵の hdd0 / xfs ではなく、FS が vfat)を探す。見つかった数を返し、最初の位置を *at に */
+static int nv_find_ext(const uint8_t *plain, int plen, int *at)
+{
+	int i, hits = 0;
+	*at = -1;
+	for (i = 0; i + NV_REC <= plen; i += NV_REC) {
+		const uint8_t *r = plain + i;
+		if (nv_zero(r, NV_REC)) continue;
+		if (seq((const char *)r + NV_O_NAME, "hdd0") && seq((const char *)r + NV_O_FS, "xfs")) continue;
+		if (seq((const char *)r + NV_O_FS, "vfat")) {
+			if (*at < 0) *at = i;
+			hits++;
+		}
+	}
+	return hits;
+}
+
 static int nv_store(const char *path, const uint8_t *plain, int plen)
 {
 	static uint8_t buf[NV_MAXFILE + 8], back[NV_MAXFILE];
@@ -426,12 +445,18 @@ static int nv_cmd(int ac, char **av)
 		}
 		return 0;
 	}
-	/* nvreg */
+	/* nvreg(内蔵)/ nvregext(外付け) */
 	if (ac < 6) return 2;
 	if (slen(av[3]) >= 256 || slen(av[4]) >= 256 || slen(av[5]) >= 256 || !av[3][0] || !av[4][0] || !av[5][0]) { ws("ベンダ・モデル・シリアルは1〜255文字\n"); return 2; }
-	hits = nv_find(plain, plen, &at);
-	if (hits == 0) { ws("内蔵HDD(hdd0 / xfs)のレコードが無い(何もしない)\n"); return 3; }
-	if (hits > 1) { ws("内蔵HDDのレコードが2個以上ある(何もしない)\n"); return 4; }
+	if (seq(av[1], "nvregext")) {
+		hits = nv_find_ext(plain, plen, &at);
+		if (hits == 0) { ws("外付けHDD(vfat)のレコードが無い(何もしない)\n"); return 3; }
+		if (hits > 1) { ws("外付けHDDのレコードが2個以上ある(何もしない)\n"); return 4; }
+	} else {
+		hits = nv_find(plain, plen, &at);
+		if (hits == 0) { ws("内蔵HDD(hdd0 / xfs)のレコードが無い(何もしない)\n"); return 3; }
+		if (hits > 1) { ws("内蔵HDDのレコードが2個以上ある(何もしない)\n"); return 4; }
+	}
 	{
 		uint8_t *r = plain + at;
 		if (seq((const char *)r + NV_O_VENDOR, av[3]) && seq((const char *)r + NV_O_MODEL, av[4]) && seq((const char *)r + NV_O_SERIAL, av[5])) {
@@ -499,7 +524,7 @@ static int run(int ac, char **av)
 		ws("hai 作成: "); ws(p0); ws(" "); ws(p1); ws("\n");
 		return 0;
 	}
-	if (ac >= 3 && (seq(av[1], "nvshow") || (ac >= 6 && seq(av[1], "nvreg")))) return nv_cmd(ac, av);
+	if (ac >= 3 && (seq(av[1], "nvshow") || (ac >= 6 && (seq(av[1], "nvreg") || seq(av[1], "nvregext"))))) return nv_cmd(ac, av);
 	if (ac >= 3 && seq(av[1], "check")) {
 		if (load(av[2], pt)) return 2;
 		show(pt);
@@ -521,7 +546,7 @@ static int run(int ac, char **av)
 		ws("完全版に書き換えた\n");
 		return 0;
 	}
-	ws("使い方: mngfix check|chipid <00110022.dlm> | fix <00110022.dlm> <KNL日付> <RFS日付> | hai <出力dir> <個体ID> <ベンダ> <モデル> <シリアル> | nvshow <登録表> | nvreg <登録表> <ベンダ> <モデル> <シリアル> | selftest\n");
+	ws("使い方: mngfix check|chipid <00110022.dlm> | fix <00110022.dlm> <KNL日付> <RFS日付> | hai <出力dir> <個体ID> <ベンダ> <モデル> <シリアル> | nvshow <登録表> | nvreg <登録表> <ベンダ> <モデル> <シリアル> | nvregext <登録表> <ベンダ> <モデル> <シリアル> | selftest\n");
 	return 2;
 }
 
