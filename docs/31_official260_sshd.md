@@ -7,14 +7,14 @@
 
 - このリポジトリ (以下のコマンドは直下で実行する)
 - Python 3 と `cryptography`
-- 公式 2.60 の KRST パッケージ: Sony の公開サーバから取得する (再配布しないこと)
-  `http://ps-peripheral.dl.playstation.net/ps-peripheral/nasne/0260/KRST3101_0260_SECURE.dlm`
+- 公式 2.60 の KRST パッケージ: スクリプトが Sony の公開サーバから自動で取得する (`build_stage1/` に置き、SHA-256 を確認する。再配布しないこと)。
+  手元の物を使うときは `--official <ファイル>` を足す
 - 接続に使う公開鍵 (`ssh-ed25519` か `ssh-rsa`)
 
 ## 1. パッケージを作る
 
 ```bash
-python3 scripts/stage1/build_sshd260_package.py --official KRST3101_0260_SECURE.dlm --pubkey ~/.ssh/id_ed25519.pub --out build_stage1/sshd260
+python3 scripts/stage1/build_sshd260_package.py --pubkey ~/.ssh/id_ed25519.pub --out build_stage1/sshd260
 ```
 
 | 出力 | 中身と用途 |
@@ -51,14 +51,14 @@ ssh -i ~/.ssh/id_ed25519 root@<nasne の IP>
 ## Windows で作る
 
 Python と Git だけでよい (WSL もビルドも要らない)。Windows の実機で、Linux で作った物と同じファイルができることを確認した。
-公式パッケージを置いたフォルダ (このリポジトリの直下) で、PowerShell から:
+このリポジトリの直下で、PowerShell から:
 
 ```powershell
 python -m pip install cryptography
 ```
 
 ```powershell
-python scripts/stage1/build_sshd260_package.py --official KRST3101_0260_SECURE.dlm --pubkey "$env:USERPROFILE\.ssh\id_ed25519.pub" --out build_stage1/sshd260
+python scripts/stage1/build_sshd260_package.py --pubkey "$env:USERPROFILE\.ssh\id_ed25519.pub" --out build_stage1/sshd260
 ```
 
 公開鍵が無ければ、先に `ssh-keygen -t ed25519` で作る。

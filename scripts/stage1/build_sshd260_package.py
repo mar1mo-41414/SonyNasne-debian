@@ -11,7 +11,8 @@
   <out>/sshd260.dlm       導入後に sys1 の 00550066.dlm へ ssh で置き直す用(版表示 0260)
 Sony のファームを含むので、出力は git に入れない・配らない。
 """
-import argparse, copy, gzip, io, os, struct, sys, tarfile
+import argparse, copy, gzip, hashlib, io, os, shutil, struct, sys, tarfile
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -49,16 +50,46 @@ def relabel(seg, major, sub):
     return NasneBlowfish().chain_encrypt(bytes(h)) + seg[64:]
 
 
+OFFICIAL_URL = "http://ps-peripheral.dl.playstation.net/ps-peripheral/nasne/0260/KRST3101_0260_SECURE.dlm"
+OFFICIAL_SHA256 = "3f6ed5bc451de006c3309bc1c37e0ece11edd686d641853601cc1296e8084987"
+OFFICIAL_CACHE = os.path.join(HERE, "..", "..", "build_stage1", "KRST3101_0260_SECURE.dlm")
+
+
+def fetch_official(path=OFFICIAL_CACHE):
+    """公式 2.60 のパッケージを Sony の公開サーバから取得する。取得済みで中身が正しければ、そのまま使う。"""
+    def good(p):
+        with open(p, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest() == OFFICIAL_SHA256
+    path = os.path.normpath(path)
+    if os.path.isfile(path) and good(path):
+        return path
+    print(f"公式 2.60 を取得します: {OFFICIAL_URL}")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = path + ".part"
+    try:
+        with urllib.request.urlopen(OFFICIAL_URL, timeout=60) as r, open(part, "wb") as f:
+            shutil.copyfileobj(r, f)
+        if not good(part):
+            raise SystemExit("取得したファイルの SHA-256 が一致しません。時間をおいてやり直すか、--official で指定してください")
+        os.replace(part, path)
+    except OSError as e:
+        raise SystemExit(f"取得できませんでした ({e})。手で取得して --official で指定してください")
+    finally:
+        if os.path.exists(part):
+            os.unlink(part)
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--official", required=True, help="公式 2.60 の KRST パッケージ")
+    ap.add_argument("--official", help="公式 2.60 の KRST パッケージ (省略すると Sony の公開サーバから取得する)")
     ap.add_argument("--dropbear", default=os.path.join(HERE, "..", "prebuilt", "dropbearmulti-mipsel"),
                     help="静的 MIPS の dropbearmulti (省略すると同梱の scripts/prebuilt/ のもの)")
     ap.add_argument("--pubkey", required=True, help="許可する公開鍵(.pub)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
-    pkg = open(a.official, "rb").read()
+    pkg = open(a.official or fetch_official(), "rb").read()
     head, pos = [], 0          # KNL, RFS はバイトのまま使う
     official_dlm = None
     while pos < len(pkg):
