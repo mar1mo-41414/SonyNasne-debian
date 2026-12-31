@@ -52,7 +52,8 @@ def relabel(seg, major, sub):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--official", required=True, help="公式 2.60 の KRST パッケージ")
-    ap.add_argument("--dropbear", required=True, help="静的 MIPS の dropbearmulti")
+    ap.add_argument("--dropbear", default=os.path.join(HERE, "..", "prebuilt", "dropbearmulti-mipsel"),
+                    help="静的 MIPS の dropbearmulti (省略すると同梱の scripts/prebuilt/ のもの)")
     ap.add_argument("--pubkey", required=True, help="許可する公開鍵(.pub)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -94,7 +95,7 @@ def main():
         else:
             tw.addfile(m)
     os.environ.setdefault("SOURCE_DATE_EPOCH", "1508811188")
-    key = open(a.pubkey, "rb").read()
+    key = open(a.pubkey, "rb").read().replace(b"\r\n", b"\n")      # Windows の改行は LF にする
     assert key.startswith((b"ssh-ed25519 ", b"ssh-rsa ")), "公開鍵ではない"
     for name, data, mode, typ in (
             ("usr/sbin/dropbear", open(a.dropbear, "rb").read(), 0o755, tarfile.REGTYPE),

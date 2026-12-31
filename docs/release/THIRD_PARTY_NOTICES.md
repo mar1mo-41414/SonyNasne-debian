@@ -73,3 +73,10 @@ GPL などのソースは、Debian のソースパッケージとして Debian �
 - 公式ファームウェア(`.dlm`、SPI ダンプ、公式 rootfs)
 - Sony・ViXS のバイナリ(ブートローダ、公式カーネル・ドライバ)
 - 個体情報(シリアル、MAC、B-CAS 情報)
+
+## リポジトリに同梱のバイナリ: `scripts/prebuilt/dropbearmulti-mipsel`
+
+公式ファームに sshd を足すためのもの(`docs/31_official260_sshd.md`)。Release の配布物には含まれません。
+
+- Dropbear 2025.88(MIT 系。全文は `scripts/prebuilt/dropbearmulti-mipsel.LICENSE.txt`)。ソースの改変はなく、ビルド時の設定でパスワード認証を外しています
+- 静的リンクに GNU C Library 2.39(LGPL-2.1-or-later)を使用しています。ソースは Ubuntu 24.04 のソースパッケージ `cross-toolchain-base-mipsen`(glibc 2.39)です。差し替えて作り直す手順は `docs/31_official260_sshd.md` にあります

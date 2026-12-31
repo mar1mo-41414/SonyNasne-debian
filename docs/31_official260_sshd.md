@@ -9,26 +9,12 @@
 - Python 3 と `cryptography`
 - 公式 2.60 の KRST パッケージ: Sony の公開サーバから取得する (再配布しないこと)
   `http://ps-peripheral.dl.playstation.net/ps-peripheral/nasne/0260/KRST3101_0260_SECURE.dlm`
-- MIPS 用のクロスコンパイラ: `mipsel-linux-gnu-gcc` (apt の `gcc-mipsel-linux-gnu` と `libc6-dev-mipsel-cross`)
 - 接続に使う公開鍵 (`ssh-ed25519` か `ssh-rsa`)
 
-## 1. dropbear (静的 MIPS バイナリ) を作る
+## 1. パッケージを作る
 
 ```bash
-mkdir -p build_stage1/dropbear && cd build_stage1/dropbear && curl -sSLO https://matt.ucc.asn.au/dropbear/releases/dropbear-2025.88.tar.bz2 && echo "783f50ea27b17c16da89578fafdb6decfa44bb8f6590e5698a4e4d3672dc53d4  dropbear-2025.88.tar.bz2" | sha256sum -c && tar xf dropbear-2025.88.tar.bz2
-```
-
-```bash
-cd build_stage1/dropbear/dropbear-2025.88 && printf '#define DROPBEAR_SVR_PASSWORD_AUTH 0\n#define DROPBEAR_SVR_PUBKEY_AUTH 1\n' > localoptions.h && CC=mipsel-linux-gnu-gcc ./configure --host=mipsel-linux-gnu --disable-zlib --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline --disable-syslog && make -j4 MULTI=1 PROGRAMS="dropbear dbclient dropbearkey scp" LDFLAGS=-static && mipsel-linux-gnu-strip -o ../dropbearmulti dropbearmulti && sha256sum ../dropbearmulti
-```
-
-確認した環境では、SHA-256 は `f8c4fbe0d8a778f0f2ad0c1079c78bb6b8c737dd7f68c7c5eb66d2af73473992` になった。
-違う値になる場合は、ツールチェインの版の違いが考えられる (その場合の実機確認はしていない)。
-
-## 2. パッケージを作る
-
-```bash
-python3 scripts/stage1/build_sshd260_package.py --official KRST3101_0260_SECURE.dlm --dropbear build_stage1/dropbear/dropbearmulti --pubkey ~/.ssh/id_ed25519.pub --out build_stage1/sshd260
+python3 scripts/stage1/build_sshd260_package.py --official KRST3101_0260_SECURE.dlm --pubkey ~/.ssh/id_ed25519.pub --out build_stage1/sshd260
 ```
 
 | 出力 | 中身と用途 |
@@ -44,7 +30,7 @@ python3 scripts/stage1/build_sshd260_package.py --official KRST3101_0260_SECURE.
 - `/root` の所有者を 0:0 にする (公式のままだと鍵認証が拒否される)
 - rcS の `startdtvtuner` の直前に sshd の起動を足す
 
-## 3. 送る
+## 2. 送る
 
 前提: 本体の版が 0260 以下であること (0261 以上には公式経路で入らない)。録画・再生中でないこと。
 
@@ -54,7 +40,7 @@ python3 scripts/push/nasne_push.py inspect build_stage1/sshd260/sshd261_krst.dlm
 
 種類が KRST (KNL + RFS + DLM) であることを確かめてから、`push` で送る (オプションは `python3 scripts/push/nasne_push.py push -h`、仕組みは [25_official_update_push.md](25_official_update_push.md))。
 
-## 4. 接続する
+## 3. 接続する
 
 ```bash
 ssh -i ~/.ssh/id_ed25519 root@<nasne の IP>
@@ -64,10 +50,22 @@ ssh -i ~/.ssh/id_ed25519 root@<nasne の IP>
 
 ## Windows で作る
 
-2 のパッケージ作成は Python だけで動く作りにしている (`pip install cryptography`。`python3` は `python` に読み替える)。
+Python と `cryptography` (`python -m pip install cryptography`) だけでよい。WSL は要らない。`python3` は `python` に読み替え、
 公開鍵は PowerShell なら `"$env:USERPROFILE\.ssh\id_ed25519.pub"` と指定する。**Windows の実機では未確認。**
 
-1 の dropbear はクロスコンパイラが要るので、WSL (Ubuntu) で上の手順を実行するか、Linux で作った `dropbearmulti` をコピーして使う。
+## 同梱の dropbear
+
+sshd には、ビルド済みの `scripts/prebuilt/dropbearmulti-mipsel` (dropbear 2025.88、静的リンク、パスワード認証なし) を使う。
+SHA-256 は `f8c4fbe0d8a778f0f2ad0c1079c78bb6b8c737dd7f68c7c5eb66d2af73473992`。ライセンスは同じ場所の `.LICENSE.txt`。
+自分のバイナリを使うときは `--dropbear` で指定する。作り直すときの手順 (Linux。`gcc-mipsel-linux-gnu` と `libc6-dev-mipsel-cross` が要る):
+
+```bash
+curl -sSLO https://matt.ucc.asn.au/dropbear/releases/dropbear-2025.88.tar.bz2 && echo "783f50ea27b17c16da89578fafdb6decfa44bb8f6590e5698a4e4d3672dc53d4  dropbear-2025.88.tar.bz2" | sha256sum -c && tar xf dropbear-2025.88.tar.bz2
+```
+
+```bash
+cd dropbear-2025.88 && printf '#define DROPBEAR_SVR_PASSWORD_AUTH 0\n#define DROPBEAR_SVR_PUBKEY_AUTH 1\n' > localoptions.h && CC=mipsel-linux-gnu-gcc ./configure --host=mipsel-linux-gnu --disable-zlib --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline --disable-syslog && make -j4 MULTI=1 PROGRAMS="dropbear dbclient dropbearkey scp" LDFLAGS=-static && mipsel-linux-gnu-strip -o ../dropbearmulti dropbearmulti
+```
 
 ## 注意
 
