@@ -160,6 +160,7 @@ nasne(Debian直起動)がLANに出すものと、その認証です。**どれ�
 | [29_return_to_official](docs/29_return_to_official.md) | **Debian 12 配布版から公式ファーム(v2.60)へ戻す**(HDD も外付けの機器も不要。SPI のバックアップが無くても、変換直後なら公式のパッケージから組み直して戻せる) |
 | [28_debian12_distribution](docs/28_debian12_distribution.md) | **Debian 12 配布版(`debian.dlm`)の仕組みと運用**(変換で起きること、チェーンローダー、カーネルの `apt` 更新、救援モード) |
 | [30_hdd_swap_carry_recordings](docs/30_hdd_swap_carry_recordings.md) | **HDD を換装して公式の録画を持ち越す**(`swap` と本体上での NV の登録表の書き換え。外付け USB の換装は §8、内蔵 HDD が故障したときの外付けの録画の救出は §9。NV を空にすると録画が使用量から外れる、の注意) |
+| [31_official260_sshd](docs/31_official260_sshd.md) | 公式 v2.60 に sshd だけを足したファーム(版 0261)の作り方 |
 | [release/USER_GUIDE](docs/release/USER_GUIDE.md) | **Debian 12 配布版の手順書**(録画の救出、変換、変換後の設定、公式へ戻す) |
 | [boxster_cmd_table](docs/boxster_cmd_table.md) | ドライバのioctlコマンド番号表 |
 

@@ -151,7 +151,8 @@ def rcs_new(rcs_text, mode, telnet, pre_snippet=None, official_pre=None, dest="s
 def make_ti(name, data=None, mode=0o755, typ=tarfile.REGTYPE):
     ti = tarfile.TarInfo(name)
     ti.mode = mode; ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"
-    ti.mtime = int(__import__("time").time())
+    # SOURCE_DATE_EPOCH があればその時刻にする(同じ入力から同じバイト列の .dlm を作るため。reproducible-builds の慣習)
+    ti.mtime = int(os.environ.get("SOURCE_DATE_EPOCH") or __import__("time").time())
     ti.type = typ
     if data is not None:
         ti.size = len(data)
