@@ -117,7 +117,7 @@ python3 scripts/spi_ab_info.py <spi.bin> [--extract <出力dir>]            # A/
 > 層: 【OFW】(`.dlm`)
 
 ```bash
-python3 scripts/build_dlm.py selftest <実物の00550066.dlm>                       # 検証ロジックの自己テスト
+python3 scripts/build_dlm.py selftest <実物の00550066.dlm>                       # dlm の種類(DLM 単体 / KRST)の表示と、検証ロジックの自己テスト
 python3 scripts/build_dlm.py build --template <実物の00550066.dlm> --body rootfs.tar.gz --out custom.dlm
 python3 scripts/build_dlm.py verify <file.dlm>
 ```
