@@ -34,7 +34,8 @@
 
 - 公式ファームウェア(v2.60 を想定)が動いている nasne 本体と、HDD(内蔵)
 - 同じ LAN にある PC(Python 3 が動けば OS は問いません)
-- この配布物一式: `debian.dlm`、`vmlinux.bin`、`bknl.bin`、`root12.img.gz`、`SHA256SUMS`、push ツール(`nasne_push.py`)
+- この配布物一式([Releases](https://github.com/mar1mo-41414/SonyNasne-debian/releases) からダウンロードして、1 つのフォルダに置きます): `debian.dlm`、`vmlinux.bin`、`bknl.bin`、`root12.img.gz`、`SHA256SUMS`
+- このリポジトリ一式(**push ツール `scripts/push/nasne_push.py` は、配布物には入っていません**。下の「手順の流れ」の 3 で取得します)
 - 救援用の ssh 公開鍵(`~/.ssh/id_ed25519.pub` など。**公開鍵のみ**)
 - 電源をいつでも落とせる手段(AC アダプタを抜ける場所)
 
@@ -61,20 +62,30 @@ p3 を消す前に、必要な録画を PC などへコピーしてください�
 
 1. 録画を救出する(上記)
 2. 配布物のチェックサムを確認する(`sha256sum -c SHA256SUMS`)
-3. nasne を公式ファームで起動し、PC と同じ LAN につなぐ
+3. nasne を公式ファームで起動し、PC と同じ LAN につなぐ。PC で、このリポジトリを取得して、そのフォルダへ移動する
+
+   ```bash
+   git clone --depth 1 https://github.com/mar1mo-41414/SonyNasne-debian.git
+   ```
+
+   ```bash
+   cd SonyNasne-debian
+   ```
+
+   git が無ければ、GitHub のページの「Code」→「Download ZIP」で取得して展開し、そのフォルダへ移動してください。**以降の `scripts/…` で始まるコマンドは、すべてこのフォルダで実行します。** `scripts/push/nasne_push.py` は同じリポジトリの他のファイルも読むので、1 ファイルだけ取り出しても動きません。
 4. push ツールで変換を開始する(**`--erase-recordings` が必須**)
 
    ツールは、nasne が起動に使うファイルを配る **TFTP(UDP 69)** を立てます。**69 番は特権ポート**なので、**Linux / macOS では `sudo`、Windows では管理者として実行**してください(権限が無いと、ツールは送信の前に止まります)。
 
    ```bash
-   sudo python3 nasne_push.py push --host <nasne の IP> --stamp \
+   sudo python3 scripts/push/nasne_push.py push --host <nasne の IP> --stamp \
        --payload-dir <配布物のフォルダ> \
        --ssh-key /home/<あなた>/.ssh/id_ed25519.pub \
        --erase-recordings --dry-run \
        <配布物のフォルダ>/debian.dlm
    ```
 
-   (`sudo` の下では `~` が root のホームになるので、`--ssh-key` は**絶対パス**で書いてください。)
+   (`sudo` の下では `~` が root のホームになるので、`--ssh-key` は**絶対パス**で書いてください。Windows では `sudo` を付けず、管理者として開いたターミナルで `python scripts\push\nasne_push.py …` を実行します。)
 
    **PC のセキュリティソフト・ファイアウォールに注意してください。** このツールは、nasne が PC へ**取りに来る**形でファイルを配ります。
    nasne から PC への**内向きの通信**(TCP 18080、TCP 18081、UDP 69。ポートを変えた場合は変えたもの)が通らないと、更新が始まらない、または途中で止まります。
@@ -136,7 +147,7 @@ reboot
 - push ツールが途中で終わってしまった(PC を閉じた・ネットワークが切れたなど)、または nasne の PWR が緑点滅のまま、REC / LAN が点灯したまま動かない: **更新はすでに適用されていて、nasne は起動用のファイルを待っています。** 配信だけやり直してください。
 
   ```bash
-  sudo python3 nasne_push.py serve --payload-dir <配布物のフォルダ>
+  sudo python3 scripts/push/nasne_push.py serve --payload-dir <配布物のフォルダ>
   ```
 
   配信を起動したまま、nasne の電源を入れ直してください(AC を抜き差し)。続きから進みます(インストーラーは再実行しても安全で、途中から再開します)。

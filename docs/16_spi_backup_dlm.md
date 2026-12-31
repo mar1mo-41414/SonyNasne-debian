@@ -52,7 +52,7 @@ SPIのうち、このプロジェクトが書き換えるのは **KNL(カーネ�
 (ブートローダ・ECC・RFS などには触れません。書き込みツール `mtdtool` が許可範囲を固定しています)。公式カーネルに戻したいときや、試したカーネルを元に戻したいときに使います。
 
 ```bash
-# 1. 復元版を作る(PC側。root不要)。mtdtool は scripts/tools/mtdtool.c をMIPS向けにビルドしたもの(docs/09)
+# 1. 復元版を作る(PC側。root不要)。mtdtool は先に `sh scripts/build_tools.sh build_tools_out` でビルドする(→ build_tools_out/mtdtool。下の <mtdtool> に指定する)
 python3 scripts/stage1/make_stage1_dlm.py build --official <HDDのsys1にある00550066.dlm> --out spi_restore.dlm --mode restore --mtdtool <mtdtool>
 # 2. 差し替える(手順はバックアップ版と同じ)。sys1 または p3 に /spi_backup/spi_mtd0.bin と SHA1SUMS が置いてあること
 ```

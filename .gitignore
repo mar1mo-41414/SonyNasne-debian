@@ -12,6 +12,7 @@ scripts/tools/*
 !scripts/tools/*.c
 !scripts/tools/*.inc
 !scripts/tools/*.py
+!scripts/tools/*.sh
 scripts/watchdog/mcui2c
 
 # 解析対象のSonyファーム・SPIダンプ・個体情報は絶対に入れない

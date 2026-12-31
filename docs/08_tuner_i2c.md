@@ -19,7 +19,7 @@ RF側のチューナーICは、復調ICのI2Cゲート(パススルー)の奥に
 
 ## ツール(`scripts/tools/`)
 
-どちらも libc 不使用の静的MIPSバイナリ。ドライバ(`rc.xcode4`)がロード済みで、ファームが動いていること(`boxioctl 103 b0 -d 0x2c`の`+0xa4`が0)が前提。
+どちらも libc 不使用の静的MIPSバイナリ。ビルド済みは置いていないので、PC で `sh scripts/build_tools.sh build_tools_out` を実行して作り(`i2cx` は `build_tools_out/i2cx`。`i2cscan` はこのスクリプトの対象外で、`scripts/tools/i2cscan.c` を [docs/09](09_tools.md#実機側のツールmips用の静的バイナリ) の方法でビルドする)、nasne へコピーしてから使う。ドライバ(`rc.xcode4`)がロード済みで、ファームが動いていること(`boxioctl 103 b0 -d 0x2c`の`+0xa4`が0)が前提。
 
 ```
 i2cscan <block 0|1> [hz]                      # 全アドレスを1バイトreadして、ACKするものを一覧(読み取りのみ)
