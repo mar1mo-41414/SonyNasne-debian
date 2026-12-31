@@ -50,8 +50,18 @@ ssh -i ~/.ssh/id_ed25519 root@<nasne の IP>
 
 ## Windows で作る
 
-Python と `cryptography` (`python -m pip install cryptography`) だけでよい。WSL は要らない。`python3` は `python` に読み替え、
-公開鍵は PowerShell なら `"$env:USERPROFILE\.ssh\id_ed25519.pub"` と指定する。**Windows の実機では未確認。**
+Python と Git だけでよい (WSL もビルドも要らない)。Windows の実機で、Linux で作った物と同じファイルができることを確認した。
+公式パッケージを置いたフォルダ (このリポジトリの直下) で、PowerShell から:
+
+```powershell
+python -m pip install cryptography
+```
+
+```powershell
+python scripts/stage1/build_sshd260_package.py --official KRST3101_0260_SECURE.dlm --pubkey "$env:USERPROFILE\.ssh\id_ed25519.pub" --out build_stage1/sshd260
+```
+
+公開鍵が無ければ、先に `ssh-keygen -t ed25519` で作る。
 
 ## 同梱の dropbear
 
