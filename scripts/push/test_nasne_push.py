@@ -399,6 +399,19 @@ def main():
     finally:
         httpd.shutdown()
 
+    print("== 2f. DLM 単体は送信しない ==")
+    st = MockState(current_version="0260", mode="success")
+    httpd, api_port = start_mock(st)
+    try:
+        r = run_tool("push", str(DLM_CUSTOM), "--host", "127.0.0.1",
+                     "--api-port", str(api_port), "--serve-ip", "127.0.0.1",
+                     "--serve-port", str(free_port()), "--yes", timeout=60)
+        check("終了コード 2", r.returncode == 2, f"rc={r.returncode}\n{r.stdout}\n{r.stderr}")
+        check("種類の表示", "DLM 単体" in r.stdout and "送信しません" in r.stderr)
+        check("POST していない", len(st.posts) == 0)
+    finally:
+        httpd.shutdown()
+
     print("== 2e. 終端サンプル取り逃し (残留値が送信前と同一でも版到達で成功) ==")
     pre_progress = {"errorcode": 0, "status": 1, "completePercent": 0, "reason": 9}
     st = MockState(current_version="0366", mode="missed_terminal",

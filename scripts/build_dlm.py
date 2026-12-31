@@ -47,6 +47,7 @@ nasne `.dlm` ファームウェアパッケージ(`/disk0/00550066.dlm`)を自�
 import argparse
 import struct
 import sys
+import tempfile
 import zlib
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
@@ -149,9 +150,50 @@ def validate_dlm_bytes(data: bytes, hwtype_be: int | None = None, date_field: by
     return ok, details
 
 
+def split_segments(data: bytes):
+    """先頭からヘッダを復号して [(種類, offset, bytes), ...] を返す。
+
+    先頭が DLM なら DLM 単体として全体を 1 区画にする (build で本体を差し替えた
+    .dlm は、サイズ欄がテンプレートのままのことがあるため、サイズ欄は見ない)。
+    """
+    segments = []
+    off = 0
+    while off + HEADER_LEN <= len(data):
+        hdr = decrypt_header_bytes(data[off : off + HEADER_LEN])
+        magic = hdr[0:4]
+        if magic not in (b"KNL\x00", b"RFS\x00", DLM_MAGIC):
+            break
+        name = magic[:3].decode("ascii")
+        size = struct.unpack(">I", hdr[4:8])[0]
+        if name == "DLM" or size < HEADER_LEN:
+            segments.append((name, off, data[off:]))
+            break
+        segments.append((name, off, data[off : off + size]))
+        off += size
+    return segments
+
+
+def dlm_type(segments) -> str:
+    names = [name for name, _, _ in segments]
+    if names == ["KNL", "RFS", "DLM"]:
+        return "KRST (KNL+RFS+DLM の 3 セグメント。公式アップデートの push に使える形式)"
+    if names == ["DLM"]:
+        return "DLM 単体 (sys1 の 00550066.dlm の形式。公式アップデートの push には使えない)"
+    return "不明 (" + ("+".join(names) or "ヘッダを復号できない") + ")"
+
+
 def cmd_selftest(args):
     with open(args.template, "rb") as f:
         raw = f.read()
+    segments = split_segments(raw)
+    print("[0] dlm の種類:", dlm_type(segments))
+    dlm = [seg for name, _, seg in segments if name == "DLM"]
+    if not dlm:
+        print("DLM セグメントが無いため、自己検証はできません。", file=sys.stderr)
+        sys.exit(1)
+    if len(segments) > 1:
+        print("    以下の [1]〜[4] は DLM セグメントに対する検証です。")
+    raw = dlm[0]
     enc_header = raw[0:HEADER_LEN]
     dec = decrypt_header_bytes(enc_header)
 
@@ -164,7 +206,10 @@ def cmd_selftest(args):
     for k, v in details.items():
         print(f"      {k}: {v}")
 
-    rebuilt = build_custom_dlm(args.template, raw[HEADER_LEN:], encrypt_body=False)
+    with tempfile.NamedTemporaryFile(suffix=".dlm") as tmp:
+        tmp.write(raw)
+        tmp.flush()
+        rebuilt = build_custom_dlm(tmp.name, raw[HEADER_LEN:], encrypt_body=False)
     # テンプレのflagが1(暗号化)の場合、rebuiltはflag=0で強制するため元ファイルとは
     # 一致しない。flag/CRC以外のヘッダフィールドが保持されているかだけ確認する。
     rebuilt_header = decrypt_header_bytes(rebuilt[0:HEADER_LEN])

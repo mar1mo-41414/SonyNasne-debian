@@ -216,6 +216,19 @@ def inspect_package(path: Path) -> dict:
     return result
 
 
+KRST_LAYOUT = ["KNL", "RFS", "DLM"]
+
+
+def package_kind(res: dict) -> str:
+    """検査結果のセグメント構成から、.dlm の種類を表す文字列を返す。"""
+    magics = [seg["magic"] or "不明" for seg in res["segments"]]
+    if magics == KRST_LAYOUT:
+        return "KRST (KNL+RFS+DLM の 3 セグメント)"
+    if magics == ["DLM"]:
+        return "DLM 単体 (sys1 の 00550066.dlm の形式)"
+    return "その他 (" + "+".join(magics) + ")"
+
+
 def print_inspection(res: dict) -> None:
     print(f"ファイル: {res['path']}")
     print(f"サイズ  : {res['size']} バイト")
@@ -228,6 +241,7 @@ def print_inspection(res: dict) -> None:
             f"major={seg['major']} +0x0A=0x{seg['sub']:04x} +0x0C=0x{seg['f0c']:04x} "
             f"flag={seg['flag']} hwtype={seg['hwtype']} CRC={crc} date={seg['date']!r}"
         )
+    print(f"種類    : {package_kind(res)}")
     pv = res.get("package_version")
     if pv:
         print(f"版表示 (DLM セグメント基準): {pv['display']} (major={pv['major']}, +0x0A={pv['sub']})")
@@ -931,6 +945,14 @@ def _cmd_push_body(args) -> int:
     print_inspection(res)
     if not res["ok"]:
         print("検査 NG のため送信しません。", file=sys.stderr)
+        return 2
+    if [seg["magic"] for seg in res["segments"]] != KRST_LAYOUT:
+        print(
+            f"このファイルは {package_kind(res)} です。公式アップデート経路には "
+            "KNL+RFS+DLM の 3 セグメントが必要なため、送信しません "
+            "(DLM 単体は、版が新しくても reason 8 で却下されます)。",
+            file=sys.stderr,
+        )
         return 2
     pv = res["package_version"]
 
