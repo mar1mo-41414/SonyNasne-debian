@@ -1,3 +1,15 @@
+nasne-mirakc (3.4.97-2) nasne-bookworm; urgency=medium
+
+  * nasne-mirakc-config registers BS (one service per TS) as well as
+    terrestrial; --cs adds CS, --no-sat scans terrestrial only. BS/CS through
+    mirakc has not been tested by the project (no satellite signal).
+  * nasne-mirakc-config --h264 receives H.264 (needs nasne-recpt1 1.7).
+  * New nasne-mirakc-recordings: list, download and delete recorded files,
+    from the command line or a web page (port 40773, not enabled by default).
+    mirakc 3.4 has no API for recorded files.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 01 Jan 2027 21:00:00 +0900
+
 nasne-mirakc (3.4.97-1) nasne-bookworm; urgency=medium
 
   * Initial package: mirakc 3.4.97 (stable) + mirakc-arib 0.24.5 (the pair

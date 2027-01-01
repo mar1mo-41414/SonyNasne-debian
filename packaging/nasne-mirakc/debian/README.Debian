@@ -23,6 +23,27 @@ mirakc を、nasne の中で動かすためのパッケージです。nasne-recp
   /var/lib/mirakc/recording/videos を別のディスクへのリンクかマウントにしてください。
 - ログ: `journalctl -u nasne-mirakc`。量は /etc/default/nasne-mirakc の RUST_LOG で変えます。
 
+BS/CS と H.264
+--------------
+
+- `nasne-mirakc-config` は、地デジと BS(TS ごとに最初の 1 サービス)を登録します。衛星アンテナが無ければ
+  `--no-sat`、CS も入れるなら `--cs`(サービスが多く、番組表の取得に時間がかかります)。
+- BS アンテナを nasne に直接つないでいる場合は、/etc/default/nasne-recpt1 に `NASNE_RECPT1_BS_POWER=1` を
+  書いて `sudo service nasne-recpt1-server restart`(注意書きはそのファイルにあります)。
+- `nasne-mirakc-config --h264` で、映像を H.264 にして受けます。録画ファイルが少し小さくなります(地デジで確認。BS/CS は未確認)。
+- 既に設定がある場合は、`sudo nasne-mirakc-config --force` で作り直します(手で直した内容は消えます)。
+
+録画の一覧と削除
+----------------
+
+  sudo nasne-mirakc-recordings                    # 一覧
+  sudo nasne-mirakc-recordings delete 名前        # 削除
+  sudo systemctl enable --now nasne-mirakc-recordings
+                                                  # ブラウザー用の画面: http://<nasne>:40773/
+
+画面からは、一覧・ダウンロード・削除ができます。認証は無いので、家庭内の LAN でだけ使ってください。
+録画中のファイルは削除できません。
+
 注意
 ----
 
@@ -30,7 +51,7 @@ mirakc を、nasne の中で動かすためのパッケージです。nasne-recp
   ほかのソフト(EPGStation など)から、チューナーが使えません(使用中で待たされます)。
 - nasne-recpt1 は 1.6 以降が必要です。mirakc はチューナーのコマンドを SIGKILL で止めますが、
   1.5 以前はそれで後始末ができず、チューナーが詰まって再起動でしか戻らなくなります。
-- この版の確認は地デジだけです(BS/CS は未確認)。複数の録画が時間的に重なる場合、チューナーが
+- BS/CS は、作者の環境では信号が無く、確認していません。複数の録画が時間的に重なる場合、チューナーが
   1 系統なので、重なった分は録画できません。
 - アップグレードしても、動いているサービスは止まりません(古い版のまま動き続けます)。新しい版へ切り替えるには、
   録画中でないときに `sudo systemctl restart nasne-mirakc` を実行してください。

@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+"""nasne-mirakc-recordings — mirakc の録画ファイルを、一覧・ダウンロード・削除する。
+
+  nasne-mirakc-recordings                     一覧(list と同じ)
+  nasne-mirakc-recordings delete 名前...      削除(名前は一覧に出るもの。-y で確認を省く)
+  nasne-mirakc-recordings serve               ブラウザー用の画面(既定ポート 40773)
+
+ブラウザー用の画面は、`sudo systemctl enable --now nasne-mirakc-recordings` で常駐する。
+認証は無い(mirakc の API と同じく、家庭内の LAN で使う前提)。インターネットに公開しないこと。
+録画中のファイルは削除できない。
+
+mirakc 3.4 には録画済みファイルの API が無いので、録画先(/etc/mirakc/config.yml の recording.basedir)の
+ファイルを直接扱う。
+"""
+import argparse
+import html
+import http.server
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CONFIG = "/etc/mirakc/config.yml"
+DEFAULT_BASEDIR = "/var/lib/mirakc/recording"
+MIRAKC = "http://127.0.0.1:40772"
+PORT = 40773
+QUIET_SEC = 60            # 更新から間もないファイルは、書き込み中とみなす
+STATE_FILES = ("schedules.json",)
+
+
+class Refused(Exception):
+    """削除できない理由。そのまま利用者に見せる。"""
+
+
+def basedir(config=CONFIG):
+    try:
+        with open(config, encoding="utf-8") as f:
+            section = None
+            for line in f:
+                if line[:1] not in (" ", "\t", "#", "\n"):
+                    section = line.split(":")[0].strip()
+                elif section == "recording":
+                    m = re.match(r"\s+basedir:\s*['\"]?([^'\"#\n]+?)['\"]?\s*(#.*)?$", line)
+                    if m:
+                        return m.group(1)
+    except OSError:
+        pass
+    return DEFAULT_BASEDIR
+
+
+def api(path, base=MIRAKC):
+    """mirakc の API を読む。mirakc が止まっていれば []。応答がおかしいときは Refused(安全側)。"""
+    try:
+        with urllib.request.urlopen(base + path, timeout=10) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise Refused(f"mirakc に録画中かどうかを確認できません(HTTP {e.code})")
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, ConnectionRefusedError):
+            return []
+        raise Refused(f"mirakc に録画中かどうかを確認できません({e.reason})")
+    except (OSError, ValueError) as e:
+        raise Refused(f"mirakc に録画中かどうかを確認できません({e})")
+
+
+def recording_paths(root, base=MIRAKC):
+    """録画中の予約のファイル(絶対パス)の集合。"""
+    active = {r.get("programId") for r in api("/api/recording/recorders", base)}
+    out = set()
+    for s in api("/api/recording/schedules", base):
+        pid = s.get("programId") or s.get("program", {}).get("id")
+        if pid in active or s.get("state") in ("tracking", "recording", "rescheduling"):
+            path = s.get("options", {}).get("contentPath")
+            if path:
+                out.add(os.path.realpath(os.path.join(root, path)))
+    return out
+
+
+def listing(root):
+    """録画ファイル [(名前, バイト数, 更新時刻)]。名前は root からの相対パス。新しい順。"""
+    out, seen = [], set()
+    for dp, dirs, files in os.walk(root, followlinks=True):     # videos が別のディスクへのリンクでもよい
+        real = os.path.realpath(dp)
+        if real in seen:
+            dirs[:] = []
+            continue
+        seen.add(real)
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "lost+found"]
+        for n in files:
+            if n.startswith(".") or (dp == root and (n in STATE_FILES or n.endswith(".json"))):
+                continue
+            try:
+                st = os.stat(os.path.join(dp, n))
+            except OSError:
+                continue
+            out.append((os.path.relpath(os.path.join(dp, n), root), st.st_size, st.st_mtime))
+    return sorted(out, key=lambda x: -x[2])
+
+
+def resolve(root, name):
+    """一覧にある名前だけを、実際のパスにする。"""
+    if name not in {n for n, _, _ in listing(root)}:
+        raise Refused(f"録画ファイルがありません: {name}")
+    return os.path.join(root, name)
+
+
+def delete(root, name, base=MIRAKC, now=None):
+    path = resolve(root, name)
+    if os.path.realpath(path) in recording_paths(root, base):
+        raise Refused(f"録画中です: {name}")
+    if (now or time.time()) - os.stat(path).st_mtime < QUIET_SEC:
+        raise Refused(f"書き込み中かもしれません(更新から {QUIET_SEC} 秒以内): {name}")
+    try:
+        os.remove(path)
+    except OSError as e:
+        raise Refused(f"削除できません: {name}({e.strerror})")
+
+
+def size_text(n):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def free_text(root):
+    try:
+        return f"空き {size_text(shutil.disk_usage(os.path.join(root, 'videos') if os.path.isdir(os.path.join(root, 'videos')) else root).free)}"
+    except OSError:
+        return ""
+
+
+PAGE = """<!DOCTYPE html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nasne の録画</title>
+<style>body{font-family:sans-serif;margin:1em;color-scheme:light dark}table{border-collapse:collapse;width:100%%}
+td,th{border-bottom:1px solid #8884;padding:.5em;text-align:left;vertical-align:top}td.n{overflow-wrap:anywhere}
+td.r{white-space:nowrap;text-align:right}button{padding:.3em .8em}</style>
+<h1>録画</h1><p>%(count)d 件、%(free)s</p>
+<table><tr><th>ファイル</th><th>大きさ</th><th>更新</th><th></th></tr>%(rows)s</table>
+<script>
+document.addEventListener("click", async e => {
+  const name = e.target.dataset.name;
+  if (!name || !confirm("削除しますか？(元に戻せません)\\n" + name)) return;
+  e.target.disabled = true;
+  const r = await fetch("/delete", {method: "POST", headers: {"Content-Type": "application/json", "X-Nasne": "1"},
+                                    body: JSON.stringify({name})});
+  if (!r.ok) alert(await r.text());
+  location.reload();
+});
+</script></html>
+"""
+
+
+def page(root):
+    rows = []
+    for name, size, mt in listing(root):
+        q, n = urllib.parse.quote(name, safe=""), html.escape(name, quote=True)
+        rows.append(f'<tr><td class="n"><a href="/file?name={q}" download>{n}</a></td><td class="r">{size_text(size)}</td>'
+                    f'<td class="r">{time.strftime("%Y-%m-%d %H:%M", time.localtime(mt))}</td>'
+                    f'<td><button data-name="{n}">削除</button></td></tr>')
+    return PAGE % dict(count=len(rows), free=free_text(root), rows="".join(rows))
+
+
+def host_ok(host):
+    """Host ヘッダーが、IP アドレス・自分のホスト名・.local のときだけ受ける(DNS の付け替えで外部のページから操作されないように)。"""
+    name = urllib.parse.urlsplit("//" + (host or "")).hostname
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        me = socket.gethostname().lower()
+        return name in (me, me + ".local", "localhost") or name.endswith(".local")
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    root = DEFAULT_BASEDIR
+    mirakc = MIRAKC
+
+    def reply(self, code, body, ctype="text/plain; charset=utf-8"):
+        data = body.encode("utf-8", "replace")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if not host_ok(self.headers.get("Host")):
+            return self.reply(403, "Host が違います")
+        url = urllib.parse.urlsplit(self.path)
+        if url.path == "/":
+            return self.reply(200, page(self.root), "text/html; charset=utf-8")
+        if url.path == "/file":
+            return self.send_file(urllib.parse.parse_qs(url.query).get("name", [""])[0])
+        self.reply(404, "ありません")
+
+    def send_file(self, name):
+        try:
+            path = resolve(self.root, name)
+            f = open(path, "rb")
+        except (Refused, OSError):
+            return self.reply(404, "ありません")
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            start, end = 0, size - 1
+            m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range") or "")     # プレーヤーのシーク用
+            if m and int(m.group(1)) < size:
+                start = int(m.group(1))
+                end = min(int(m.group(2) or end), end)
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(name), safe=""))
+            self.end_headers()
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    chunk = f.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def do_POST(self):
+        # X-Nasne と application/json は、よそのページからはブラウザーが事前確認なしに送れない
+        if (not host_ok(self.headers.get("Host")) or self.headers.get("X-Nasne") != "1"
+                or self.headers.get("Content-Type") != "application/json" or self.path != "/delete"):
+            return self.reply(403, "受け付けません")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if not 0 < length <= 65536:
+                raise ValueError
+            name = json.loads(self.rfile.read(length))["name"]
+            if not isinstance(name, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return self.reply(400, "リクエストが不正です")
+        try:
+            delete(self.root, name, self.mirakc)
+        except Refused as e:
+            return self.reply(409, str(e))
+        self.log_message("deleted %r", name)
+        self.reply(200, "ok")
+
+
+class Server(http.server.ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+    daemon_threads = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--basedir", help=f"録画先(既定は {CONFIG} の recording.basedir)")
+    sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("list", help="一覧")
+    d = sub.add_parser("delete", help="削除")
+    d.add_argument("names", nargs="+")
+    d.add_argument("-y", "--yes", action="store_true", help="確認しない")
+    s = sub.add_parser("serve", help="ブラウザー用の画面")
+    s.add_argument("--port", type=int, default=int(os.environ.get("NASNE_RECORDINGS_PORT") or PORT))
+    a = ap.parse_args(argv)
+    root = a.basedir or basedir()
+
+    if a.cmd == "serve":
+        Handler.root = root
+        print(f"録画の画面: http://<nasne>:{a.port}/ (録画先 {root})", file=sys.stderr, flush=True)
+        Server(("::", a.port), Handler).serve_forever()
+    elif a.cmd == "delete":
+        if not a.yes and input(f"{len(a.names)} 件を削除します。元に戻せません。よろしいですか？ [y/N] ").strip().lower() != "y":
+            return 1
+        failed = 0
+        for name in a.names:
+            try:
+                delete(root, name)
+                print(f"削除しました: {name}")
+            except Refused as e:
+                print(e, file=sys.stderr)
+                failed = 1
+        return failed
+    else:
+        items = listing(root)
+        for name, size, mt in items:
+            print(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(mt))}  {size_text(size):>10}  {name}")
+        print(f"{len(items)} 件、{free_text(root)}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

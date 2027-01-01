@@ -53,6 +53,7 @@ override_dh_auto_install:
 	install -D -m 0755 build/arib/bin/mirakc-arib $(D)/usr/bin/mirakc-arib
 	install -D -m 0644 mirakc/resources/strings.yml $(D)/usr/share/nasne-mirakc/strings.yml
 	install -D -m 0755 debian/nasne-mirakc-config $(D)/usr/sbin/nasne-mirakc-config
+	install -D -m 0755 debian/nasne-mirakc-recordings $(D)/usr/sbin/nasne-mirakc-recordings
 	install -D -m 0644 debian/nasne-mirakc.default $(D)/etc/default/nasne-mirakc
 	# ライセンス文書(Debian の common-licenses に無いもの、と一覧)
 	L=$(D)/usr/share/doc/nasne-mirakc/licenses; \
@@ -70,6 +71,7 @@ override_dh_installsystemd:
 	# 入れたときに有効にも起動もしない。アップグレードでも止めない(録画中・稼働中のサービスを黙って止めないため。
 	# 新しい版への切り替えは、録画中でないときに systemctl restart nasne-mirakc)
 	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade nasne-mirakc.service
+	dh_installsystemd --no-enable --no-start --name=nasne-mirakc-recordings
 
 override_dh_strip:
 	dh_strip --no-automatic-dbgsym

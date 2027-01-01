@@ -1,3 +1,13 @@
+nasne-recpt1 (1.7.0) nasne-bookworm; urgency=medium
+
+  * New option --h264: output the video as H.264 (target about 8 Mbps) using the
+    media engine of the unit, instead of the broadcast MPEG-2 (Issue #33,
+    measured by okura1234). The resolution and interlacing follow the input
+    (1440x1080i for terrestrial HD). For the HTTP server, set
+    NASNE_RECPT1_H264=1 in /etc/default/nasne-recpt1. The default is unchanged.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Fri, 01 Jan 2027 21:00:00 +0900
+
 nasne-recpt1 (1.6.2) nasne-bookworm; urgency=medium
 
   * Keep the second audio when the number of audio streams grows while a

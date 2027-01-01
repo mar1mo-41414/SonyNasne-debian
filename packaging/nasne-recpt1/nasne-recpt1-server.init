@@ -20,6 +20,8 @@ PORT=${NASNE_RECPT1_PORT:-8301}
 OPTS=""; [ "$NASNE_RECPT1_DUAL" = 1 ] && OPTS="--dual-tuner"
 # BS/CS のアンテナ給電(約15V)を nasne から出す(アンテナに直接つなぐとき。CATV・ブースター・分配器にはつながない)には、NASNE_RECPT1_BS_POWER=1 と書いて restart
 [ "$NASNE_RECPT1_BS_POWER" = 1 ] && OPTS="$OPTS --bs-power"
+# 映像を H.264 にして配信する(本体の専用回路で変換。目標約 8Mbps)には、NASNE_RECPT1_H264=1 と書いて restart
+[ "$NASNE_RECPT1_H264" = 1 ] && OPTS="$OPTS --h264"
 PIDFILE=/var/run/nasne-recpt1-server.pid
 case "$1" in
   start)

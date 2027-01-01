@@ -8,7 +8,7 @@ Rules-Requires-Root: no
 
 Package: nasne-mirakc
 Architecture: mipsel
-Depends: nasne-recpt1 (>= 1.6), python3, libc6 (>= 2.36), libgcc-s1, ${misc:Depends}
+Depends: nasne-recpt1 (>= 1.7), python3, libc6 (>= 2.36), libgcc-s1, ${misc:Depends}
 Description: mirakc (Mirakurun-compatible PVR backend) for nasne
  mirakc is a Mirakurun-compatible TV tuner server and PVR backend written
  in Rust. It manages the tuner, serves MPEG-TS streams and the EPG, and can
@@ -20,6 +20,9 @@ Description: mirakc (Mirakurun-compatible PVR backend) for nasne
  .
    sudo nasne-mirakc-config    # scan channels, write /etc/mirakc/config.yml
    sudo systemctl enable --now nasne-mirakc
+ .
+ Recordings can be listed, downloaded and deleted with
+ nasne-mirakc-recordings (command line, or a web page on port 40773).
  .
  The API is served on port 40772 (Mirakurun-compatible, with /api/docs).
  mirakc-arib is licensed under GPL-2.0; the corresponding source is in the

@@ -730,6 +730,7 @@ static int sg_other_av_ok(int is_sat) {	/* もう一方の系統が、同じ世�
     return n == sizeof(v) && now_ms() - v[0] < 2000 && v[1] == sg_no;
 }
 static int open_secured(struct svc *s, int is_sat, int allow_regen);
+static int h264_mode;		/* --h264: 本体の専用回路で H.264 に変換して出す(既定は放送の映像のまま) */
 static int open_streams_inner(struct svc *s, int is_sat) {
     unsigned long rv, i; int tries;
     /* B-CAS ジェネリックストリーム */
@@ -805,6 +806,12 @@ static int open_secured(struct svc *s, int is_sat, int allow_regen) {
     set(0x608, 0x21); set(0x67c, 0x10000); set(0x698, 0x30000); set(0x894, 0xc); set(0x898, 0x5b8d80); set(0x8a8, 0x2ee00); set(0x8ac, 0xbb80);
     set(0x8b0, 2); set(0x8b4, 0x400); set(0x924, 2); set(0x940, 0xf03); set(0x950, 0x1e8480); set(0x954, 2); set(0x958, 3);
     set(0x964, 0x1e8480); set(0x968, 2); set(0x96c, 3); set(0x978, 1); set(0x980, 2);
+    if (h264_mode) {		/* 純正の「ストリーム2」の値との差分(docs/12 §3、Issue #33)。H.264 8Mbps。解像度とインターレースは入力に従う */
+        set(0xb0, 0x80002); set(0xe0, 9); set(0xe4, 8000000); set(0xe8, 60); set(0x12c, 12000000);
+        set(0x138, 0x10); set(0x140, 0xd00000); set(0x144, 3); set(0x148, 4);
+        set(0x608, 0); set(0x67c, 0); set(0x898, 0); set(0x924, 0); set(0x940, 0x503); set(0x94c, 1);
+        set(0x950, 8000000); set(0x954, 3); set(0x958, 4); set(0x964, 3000000); set(0x968, 3); set(0x96c, 4);
+    }
     rv = ioc(ob_sec, 0x9ec, 0x30, 2000);
     lgx("open_streams SECUREDTS rv", rv);
     if (rv != 1) { err("復号ストリーム(OPEN_SECUREDTS)を開けない rv="); errhex(rv); err("\n");
@@ -2321,6 +2328,7 @@ int main_c(long *sp) {
         else if (streq(a, "-v")) verbose = 1;
         else if (streq(a, "-vv")) { verbose = 1; logv = 1; }      /* 行程の節目のログ(待ち受けと同じもの)を標準エラーへ出す。不具合の調査・報告用 */
         else if (streq(a, "--no-supervise")) no_sup = 1;      /* 見張り役を置かず、従来どおり 1 プロセスで動く(SIGKILL への耐性は無くなる。比較・調査用) */
+        else if (streq(a, "--h264")) h264_mode = 1;          /* 映像を H.264 にして出す(本体の専用回路で変換)。ワンセグは元から H.264 なので変わらない */
         else if (streq(a, "--bs-power")) bs_power = 1;       /* 衛星の初期化でアンテナ給電(約15V)を入れる。CATV・ブースターには使わない。既定は OFF */
         else if (streq(a, "--dual-tuner")) dual_mode = 1;       /* 地デジと衛星を同時に使う(試験的)。既定は従来どおり1系統 */
         else if (streq(a, "--device") || streq(a, "--lnb") || streq(a, "--udp") || streq(a, "--port") || streq(a, "--http")) ai++;
@@ -2332,7 +2340,7 @@ int main_c(long *sp) {
     set_sig(SIGINT_); set_sig(SIGTERM_); set_sig(SIGPIPE_);
     cli_wait = 1;
     if (do_scan) return scan(1, do_scan == 2 ? 1 : do_scan == 3 ? 2 : 0);
-    if (npos < 3 - (freq_hz ? 1 : 0)) { err("usage: nasne-recpt1 [--sid N] [--tsid N] [-v] [--dual-tuner] <ch 13-62 | BS1-BS23(奇数。BS15_0 のようにスロット付きも可) | CS2-CS24(偶数) | --freq MHz> <秒数|-> <出力|->\n       nasne-recpt1 --scan [--scan-sat | --scan-all] | --listen <port>\n"); return 2; }
+    if (npos < 3 - (freq_hz ? 1 : 0)) { err("usage: nasne-recpt1 [--sid N] [--tsid N] [-v] [--dual-tuner] [--h264] <ch 13-62 | BS1-BS23(奇数。BS15_0 のようにスロット付きも可) | CS2-CS24(偶数) | --freq MHz> <秒数|-> <出力|->\n       nasne-recpt1 --scan [--scan-sat | --scan-all] | --listen <port>\n"); return 2; }
     {
         const char *chs, *secs, *dst;
         int is_sat = 0; unsigned long freq_val = 0, parsed_tsid = 0;

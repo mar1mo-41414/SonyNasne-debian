@@ -258,6 +258,23 @@ sudo systemctl enable --now nasne-mirakc  # 有効にして起動
 - 未確認: **BS/CS**(この構成は地デジだけで確認)、録画が時間的に重なる場合(チューナーが 1 系統なので、重なった分は録画できません)、数日の連続運転。
 - ライセンス: mirakc は MIT または Apache-2.0。**mirakc-arib は、同梱のライブラリ(LibISDB: GPL-2.0-or-later など)を含めたバイナリ全体が GPL** で、対応するソースは apt のソースパッケージ(`apt-get source nasne-mirakc`。`deb-src` の足し方は [docs/27](27_apt_repository.md))と [packaging/nasne-mirakc](../packaging/nasne-mirakc/) で入手できます([GPL_SOURCE_OFFER](release/GPL_SOURCE_OFFER.md)・[THIRD_PARTY_NOTICES](release/THIRD_PARTY_NOTICES.md))。
 
+## H.264 で出す(`--h264`、`nasne-recpt1` 1.7 以降)
+
+放送の映像(MPEG-2)の代わりに、本体の専用回路で変換した H.264(High@L4.0、目標約 8Mbps。絵柄で変わります)を出します。解像度とインターレースは放送のままです(地デジの HD は 1440×1080i)。
+
+- HTTP: `/etc/default/nasne-recpt1` に `NASNE_RECPT1_H264=1` を書いて `sudo service nasne-recpt1-server restart`。そのサーバーの全部の配信が H.264 になります。
+- コマンドライン: `nasne-recpt1 --h264 <ch> <秒> <出力>`
+- mirakc: `sudo nasne-mirakc-config --force --h264`
+
+設定値は利用者の方の実測(Issue #33)によるものです。地デジで、コマンドライン・常駐サーバー・mirakc の録画の 3 通りを実機で確認しました(1440×1080i)。ある場面の実測では、映像が約 10.7Mbps(別の時刻の MPEG-2 は約 13.7Mbps)で、ファイルは小さくなりますが、半分にはなりません。BS/CS では未確認です。ワンセグは元から H.264 なので変わりません。`--dual-tuner` で 2 系統を同時に変換できるかも未確認です。
+プレーヤーによっては画素の縦横比(SAR 4:3)が反映されず 4:3 で表示されるので、その場合はプレーヤー側で 16:9 を指定してください。
+
+## mirakc の BS/CS と、録画の一覧・削除(`nasne-mirakc` 3.4.97-2 以降)
+
+- `nasne-mirakc-config` は、地デジと BS(TS ごとに最初の 1 サービス)を登録します。`--cs` で CS も、`--no-sat` で地デジだけ、`--all` で全サービス。作り直すときは `--force`。mirakc 経由の BS/CS は未確認です(作者の環境に信号がありません)。
+- 録画の一覧と削除: `sudo nasne-mirakc-recordings` / `sudo nasne-mirakc-recordings delete <名前>`。
+- ブラウザー用の画面: `sudo systemctl enable --now nasne-mirakc-recordings` のあと `http://<nasne>:40773/`(一覧・ダウンロード・削除)。認証は無いので、家庭内の LAN でだけ使ってください。
+
 ## BS/CS のアンテナ給電(`--bs-power`、`nasne-recpt1` 1.3 以降)
 
 BS/CS のアンテナ(LNB)には、アンテナ側で電源が供給されている環境(集合住宅の壁面端子、ブースター給電など)が多い。nasne からの給電(F 端子に約 15 V)が必要なときだけ、次のとおり有効にする。

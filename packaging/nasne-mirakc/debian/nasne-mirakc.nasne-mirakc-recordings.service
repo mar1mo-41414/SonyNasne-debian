@@ -1,0 +1,17 @@
+[Unit]
+Description=Web page to list and delete mirakc recordings
+Documentation=file:///usr/share/doc/nasne-mirakc/README.Debian
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/nasne-mirakc
+ExecStart=/usr/sbin/nasne-mirakc-recordings serve
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
