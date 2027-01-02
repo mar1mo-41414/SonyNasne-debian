@@ -1645,6 +1645,8 @@ static const char *sdt_name(unsigned long sid) { int k; for (k = 0; k < nsdt; k+
 static long cache_fd = -1;
 
 /* チャンネルスキャン: UHF 13〜62 を順に選局し、ロックしたものについてサービス一覧を出力 */
+/* 衛星の SDT は約 3 秒おきに届くことがある(2 秒待ちでは局名が空になる。Issue #15)。そろえば早く抜ける */
+#define SAT_SDT_MS 5000
 /* BSスキャン用トランスポンダ・スロット一覧 */
 static const struct { unsigned char ch; unsigned char slot; } BS_SCAN_TP[] = {
     { 1, 0 }, { 1, 1 }, { 1, 2 },
@@ -1734,7 +1736,7 @@ static int scan(int ofd, int mode) {
             if (ioc(ob_pt, 0x484, 0x2d, 2000) != 1) continue;
             h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; jn_sync(); prev_pt = 0xff;
             discover(0, 3500);
-            collect_sdt(2000);
+            collect_sdt(SAT_SDT_MS);
             close_streams();
 
             outs("channel="); outs(ch_name); outs(" tsid=0x"); hexw(ts_id);
@@ -1765,7 +1767,7 @@ static int scan(int ofd, int mode) {
             if (ioc(ob_pt, 0x484, 0x2d, 2000) != 1) continue;
             h_pt0 = ob_pt[0xa4 / 4]; h_pt1 = ob_pt[0xa8 / 4]; jn_sync(); prev_pt = 0xff;
             discover(0, 3500);
-            collect_sdt(2000);
+            collect_sdt(SAT_SDT_MS);
             close_streams();
 
             outs("channel=CS"); outdec(ch); outs(" tsid=0x"); hexw(ts_id);

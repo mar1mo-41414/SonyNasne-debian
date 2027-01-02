@@ -1,0 +1,104 @@
+#!/usr/bin/python3
+"""nasne-mirakc-eit --sids=N ... — mirakc の jobs.update-schedules.command に置く、番組表の取得。
+
+BS/CS は、1 つの TS に同じネットワークの他局の番組表も流れている。最初の 1 局の受信(BS で約 6 分)で
+ネットワーク全体の番組表を控え、2 局目からは控えから返す(1 局 10 数秒)。
+地デジは、mirakc の既定と同じく mirakc-arib collect-eits をそのまま動かす。
+
+yohaku-build さんの試作(Issue #44)をもとにしています。
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+CACHE_DIR = os.environ.get("NASNE_MIRAKC_EIT_DIR", "/run/nasne-mirakc-eit")
+MAX_AGE = 1800                      # 控えを使い回す時間(秒)。番組表の巡回 1 回ぶん
+SATELLITE = (4, 6, 7)               # originalNetworkId: BS, CS1, CS2
+COLLECT = ["mirakc-arib", "collect-eits"]
+
+
+def emit(section):
+    """mirakc が受け付けるのは「自 TS」の table_id(0x50〜)だけなので、「他 TS」(0x60〜)は読み替える。"""
+    if section["tableId"] >= 0x60:
+        section["tableId"] -= 0x10
+    sys.stdout.write(json.dumps(section, ensure_ascii=False) + "\n")
+
+
+def from_cache(path, sids):
+    """控えが新しくて、求める局が全部入っていれば、その局の分を返す。無ければ None。"""
+    try:
+        if time.time() - os.stat(path).st_mtime > MAX_AGE:
+            return None
+        with open(path, encoding="utf-8") as f:
+            found = [s for s in map(json.loads, f) if s["serviceId"] in sids]
+    except (OSError, ValueError):
+        return None
+    return found if sids <= {s["serviceId"] for s in found} else None
+
+
+def relay(dst, cut):
+    """標準入力の TS を mirakc-arib へ渡す。先に入力が終わったら(録画・視聴にチューナーを取られた)、cut を立てる。"""
+    try:
+        while data := os.read(0, 65536):
+            view = memoryview(data)
+            while view:
+                view = view[os.write(dst.fileno(), view):]
+        cut.set()
+        dst.close()
+    except OSError:
+        pass                        # mirakc-arib が集め終わって先に終了した
+
+
+def main(argv):
+    sids = {int(a[len("--sids="):]) for a in argv if a.startswith("--sids=")}
+    # 地デジの service_id は 0x400 以上、BS/CS110 は 3 桁
+    if not sids or max(sids) >= 0x400:
+        os.execvp(COLLECT[0], COLLECT + argv)
+
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    child = subprocess.Popen(COLLECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    cut = threading.Event()
+    threading.Thread(target=relay, args=(child.stdin, cut), daemon=True).start()
+
+    nid, cache, tmp = None, None, None
+    for raw in iter(child.stdout.readline, b""):
+        try:
+            section = json.loads(raw)
+        except ValueError:
+            continue
+        if nid is None:
+            nid = section["originalNetworkId"]
+            if nid in SATELLITE:
+                path = os.path.join(CACHE_DIR, f"{nid}.jsonl")
+                found = from_cache(path, sids)
+                if found is not None:
+                    child.kill()
+                    child.wait()
+                    for s in found:
+                        emit(s)
+                    return 0
+                tmp = path + ".tmp"
+                cache = open(tmp, "wb")
+        if section["originalNetworkId"] != nid:
+            continue
+        if cache:
+            cache.write(raw)
+        if section["serviceId"] in sids:
+            emit(section)
+            sys.stdout.flush()
+
+    rc = child.wait()
+    if cache:
+        cache.close()
+        if rc == 0 and not cut.is_set():
+            os.replace(tmp, path)
+        else:
+            os.unlink(tmp)          # 途中で切れた控えは、ほかの局に使わない
+    return 0 if rc == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,3 +1,10 @@
+nasne-recpt1 (1.7.2) nasne-bookworm; urgency=medium
+
+  * Satellite scan waits up to 5 s (was 2 s) for service names. Many BS/CS
+    names came out empty. Reported by yohaku-build (#15).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sat, 02 Jan 2027 15:00:00 +0900
+
 nasne-recpt1 (1.7.1) nasne-bookworm; urgency=medium
 
   * Only one H.264 encode runs at a time: a second one is refused with 503.

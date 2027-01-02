@@ -29,6 +29,7 @@ DEFAULT_OUT = "/etc/mirakc/config.yml"
 RECPT1 = "/usr/local/sbin/nasne-recpt1"
 STRINGS = "/usr/share/nasne-mirakc/strings.yml"
 BASEDIR = "/var/lib/mirakc"
+EIT = "/usr/lib/nasne-mirakc/nasne-mirakc-eit"
 
 
 def recpt1_port():
@@ -75,6 +76,11 @@ def band(ch):
     return "BS" if ch.startswith("BS") else "CS" if ch.startswith("CS") else "GR" if ch.isdigit() else None
 
 
+def channel_name(kind, ch, sid):
+    """mirakc の channel に書く名前。CS の一覧の 1 列目は、もともと _<sid> 付き。"""
+    return ch if kind == "CS" else f"{ch}_{sid}"
+
+
 def load_services(path, all_services=False, cs=False):
     """[(種類, チャンネル, sid, 名前)]。"""
     rows, seen = [], set()
@@ -94,7 +100,8 @@ def load_services(path, all_services=False, cs=False):
             if not all_services and ch in seen:
                 continue
             seen.add(ch)
-            rows.append((kind, ch, sid, p[2]))
+            # 局名が取れなかった行は、チャンネル名で登録する(mirakc は name が空だと起動しない)
+            rows.append((kind, ch, sid, p[2].strip() or channel_name(kind, ch, sid)))
     return rows
 
 
@@ -115,8 +122,7 @@ def render(rows, h264=False):
          "",
          "channels:"]
     for kind, ch, sid, name in rows:
-        # CS の一覧の 1 列目は、もともと _<sid> 付き
-        channel = ch if kind == "CS" else f"{ch}_{sid}"
+        channel = channel_name(kind, ch, sid)
         o += [f"  - name: {yaml_str(name)}",
               f"    type: {kind}",
               f"    channel: '{channel}'",
@@ -136,6 +142,13 @@ def render(rows, h264=False):
           "resource:",
           f"  strings-yaml: {STRINGS}",
           ""]
+    if any(r[0] != "GR" for r in rows):
+        # BS/CS の番組表は、同じネットワークの分をまとめて取る(1 局ずつだと BS だけで 1 時間を超える)
+        o += ["jobs:",
+              "  update-schedules:",
+              f"    command: 'timeout 900 {EIT}{{{{#sids}}}} --sids={{{{{{.}}}}}}{{{{/sids}}}}"
+              "{{#xsids}} --xsids={{{.}}}{{/xsids}}'",
+              ""]
     return "\n".join(o)
 
 

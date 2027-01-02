@@ -1,3 +1,14 @@
+nasne-mirakc (3.4.97-3) nasne-bookworm; urgency=medium
+
+  * nasne-mirakc-config uses the channel name when a service has no name;
+    mirakc refused to start with an empty one. Reported by yohaku-build (#15).
+  * BS/CS program guide: collect a whole network in one reception instead of
+    one service at a time (about 80 minutes for BS before). New
+    /usr/lib/nasne-mirakc/nasne-mirakc-eit; run nasne-mirakc-config --force
+    to use it. Based on yohaku-build's prototype (#44).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sat, 02 Jan 2027 15:00:00 +0900
+
 nasne-mirakc (3.4.97-2) nasne-bookworm; urgency=medium
 
   * nasne-mirakc-config registers BS (one service per TS) as well as

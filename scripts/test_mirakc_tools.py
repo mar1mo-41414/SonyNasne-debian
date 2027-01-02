@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -25,15 +26,92 @@ def load(name):
 
 cfg = load("nasne-mirakc-config")
 rec = load("nasne-mirakc-recordings")
+EIT = os.path.join(DEB, "nasne-mirakc-eit")
+
+# mirakc-arib の代わり: 入力の JSON 行をそのまま出し、"end" の行で先に終了する(集め終わった状態)。
+FAKE = """#!/usr/bin/env python3
+import sys
+with open(__file__ + ".log", "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+for line in sys.stdin:
+    if line == "end\\n":
+        break
+    sys.stdout.write(line)
+    sys.stdout.flush()
+"""
+
+
+def section(sid, nid=4, table=0x50):
+    return json.dumps({"originalNetworkId": nid, "serviceId": sid, "tableId": table}) + "\n"
+
+
+class TestEit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.fake = os.path.join(self.tmp.name, "mirakc-arib")
+        with open(self.fake, "w") as f:
+            f.write(FAKE)
+        os.chmod(self.fake, 0o755)
+        self.env = dict(os.environ, PATH=self.tmp.name + os.pathsep + os.environ["PATH"],
+                        NASNE_MIRAKC_EIT_DIR=os.path.join(self.tmp.name, "cache"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_eit(self, sid, text):
+        """実際の TS は流れ続けるので、入力は閉じない。"end" の行が無い text は、そこで受信が切れた扱い。"""
+        p = subprocess.Popen([sys.executable, EIT, f"--sids={sid}"], env=self.env,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        p.stdin.write(text.encode())
+        p.stdin.flush()
+        if not text.endswith("end\n"):
+            p.stdin.close()
+        try:
+            out = p.stdout.read()
+            self.assertEqual(p.wait(timeout=30), 0)
+        finally:
+            p.kill()
+            p.stdout.close()
+            if not p.stdin.closed:
+                p.stdin.close()
+        return [(s["serviceId"], s["tableId"]) for s in map(json.loads, out.splitlines())]
+
+    def cached(self):
+        d = self.env["NASNE_MIRAKC_EIT_DIR"]
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def test_first_collects_then_cache(self):
+        ts = section(101) + section(151, table=0x60) + section(161, nid=6) + "end\n"
+        self.assertEqual(self.run_eit(101, ts), [(101, 0x50)])
+        self.assertEqual(self.cached(), ["4.jsonl"])
+        self.assertEqual(self.run_eit(151, section(999) + "end\n"), [(151, 0x50)])
+
+    def test_cut_stream_is_not_cached(self):
+        self.assertEqual(self.run_eit(101, section(101)), [(101, 0x50)])
+        self.assertEqual(self.cached(), [])
+
+    def test_missing_service_is_collected(self):
+        self.run_eit(101, section(101) + "end\n")
+        self.assertEqual(self.run_eit(151, section(151) + "end\n"), [(151, 0x50)])
+
+    def test_terrestrial_is_unchanged(self):
+        self.run_eit(1024, section(1024, nid=0x7FE8))
+        with open(self.fake + ".log") as f:
+            self.assertEqual(f.read(), "collect-eits --sids=1024\n")
+        self.assertEqual(self.cached(), [])
+
+    def test_config_uses_it_for_satellite_only(self):
+        self.assertIn("nasne-mirakc-eit{{#sids}} --sids={{{.}}}{{/sids}}", cfg.render([("BS", "BS15_0", 101, "a")]))
+        self.assertNotIn("jobs:", cfg.render([("GR", "27", 1024, "a")]))
 
 TSV = ("27\t1024\t地デジA\n27\t1025\t地デジA2\nBS15_0\t101\tNHK BS\nBS15_0\t102\tNHK BS2\n"
        "CS8_296\t296\tCS-a\nCS8_298\t298\tCS-b\n")
 
 
 class TestConfig(unittest.TestCase):
-    def rows(self, **kw):
+    def rows(self, tsv=TSV, **kw):
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as f:
-            f.write(TSV)
+            f.write(tsv)
         try:
             return cfg.load_services(f.name, **kw)
         finally:
@@ -45,6 +123,10 @@ class TestConfig(unittest.TestCase):
     def test_cs_and_all(self):
         self.assertEqual([r[2] for r in self.rows(cs=True)], [1024, 101, 296, 298])
         self.assertEqual(len(self.rows(all_services=True)), 6)
+
+    def test_empty_name_gets_channel_name(self):
+        rows = self.rows(all_services=True, tsv="27\t1024\t\nBS01_0\t151\t \nCS8_296\t296\t\n")
+        self.assertEqual([r[3] for r in rows], ["27_1024", "BS01_0_151", "CS8_296"])
 
     def test_render(self):
         text = cfg.render(self.rows(cs=True))

@@ -54,6 +54,7 @@ override_dh_auto_install:
 	install -D -m 0644 mirakc/resources/strings.yml $(D)/usr/share/nasne-mirakc/strings.yml
 	install -D -m 0755 debian/nasne-mirakc-config $(D)/usr/sbin/nasne-mirakc-config
 	install -D -m 0755 debian/nasne-mirakc-recordings $(D)/usr/sbin/nasne-mirakc-recordings
+	install -D -m 0755 debian/nasne-mirakc-eit $(D)/usr/lib/nasne-mirakc/nasne-mirakc-eit
 	install -D -m 0644 debian/nasne-mirakc.default $(D)/etc/default/nasne-mirakc
 	# ライセンス文書(Debian の common-licenses に無いもの、と一覧)
 	L=$(D)/usr/share/doc/nasne-mirakc/licenses; \

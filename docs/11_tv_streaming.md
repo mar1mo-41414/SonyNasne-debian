@@ -284,7 +284,9 @@ yohaku-build さんの差分(Issue #33)を取り込みました。`/etc/default/
 
 ## mirakc の BS/CS と、録画の一覧・削除(`nasne-mirakc` 3.4.97-2 以降)
 
-- `nasne-mirakc-config` は、地デジと BS(TS ごとに最初の 1 サービス)を登録します。`--cs` で CS も、`--no-sat` で地デジだけ、`--all` で全サービス。作り直すときは `--force`。mirakc 経由の BS/CS は未確認です(作者の環境に信号がありません)。
+- `nasne-mirakc-config` は、地デジと BS(TS ごとに最初の 1 サービス)を登録します。`--cs` で CS も、`--no-sat` で地デジだけ、`--all` で全サービス。作り直すときは `--force`。mirakc 経由の BS/CS の登録・視聴・録画は、利用者の実機で確認されています(3.4.97-2。無料の局のみ。作者の環境には信号がありません。Issue #15)。
+- BS/CS の番組表(3.4.97-3 以降): mirakc は 1 局ずつ番組表を取るので、BS だけで 1 時間を超えます。BS/CS は 1 つの TS に同じネットワークの他局の番組表も流れているため、`nasne-mirakc-eit` が最初の 1 局の受信でまとめて控え、2 局目からは控えから返します(yohaku-build さんの試作がもと。Issue #44)。他 TS の番組表(table_id 0x60 番台)は、mirakc が受け付ける 0x50 番台に読み替えます。受信が途中で切れたときの控えは使いません。地デジは mirakc の既定のままです。既にある設定には入らないので、`sudo nasne-mirakc-config --force` で作り直してください。作者側は衛星の信号が無く、確認は、模擬の入力での試験と、実機で地デジの TS を衛星に見立てて通した試験(控えの保存と、2 局目を控えから返すこと)までです。
+- 局名が取れなかった局は、チャンネル名(`BS01_0_151` など)で登録します(空だと mirakc が起動しないため。Issue #15)。
 - 録画の一覧と削除: `sudo nasne-mirakc-recordings` / `sudo nasne-mirakc-recordings delete <名前>`。
 - ブラウザー用の画面: `sudo systemctl enable --now nasne-mirakc-recordings` のあと `http://<nasne>:40773/`(一覧・ダウンロード・削除)。認証は無いので、家庭内の LAN でだけ使ってください。
 
