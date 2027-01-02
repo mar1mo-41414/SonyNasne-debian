@@ -1,3 +1,14 @@
+nasne-recpt1 (1.8.0) nasne-bookworm; urgency=medium
+
+  * H.264 quality can be chosen per request: ?progressive=0|1,
+    ?bitrate=1000000-10000000 and ?size=720. Invalid values get 400.
+  * Elapsed time uses CLOCK_MONOTONIC: a clock step by time synchronisation
+    could cut an H.264 stream. Both by yohaku-build (#33).
+  * Reassemble SDT sections properly when they are packed back to back, and
+    wait up to 10 s; some CS names still came out empty (#15).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sun, 03 Jan 2027 00:00:00 +0900
+
 nasne-recpt1 (1.7.2) nasne-bookworm; urgency=medium
 
   * Satellite scan waits up to 5 s (was 2 s) for service names. Many BS/CS

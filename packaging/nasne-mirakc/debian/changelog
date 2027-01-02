@@ -1,3 +1,11 @@
+nasne-mirakc (3.4.97-4) nasne-bookworm; urgency=medium
+
+  * nasne-mirakc-eit: do not open the pipes unbuffered. Reading the output one
+    byte at a time lost a large part of the BS/CS program guide. Found and
+    measured by yohaku-build (#15).
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sun, 03 Jan 2027 00:00:00 +0900
+
 nasne-mirakc (3.4.97-3) nasne-bookworm; urgency=medium
 
   * nasne-mirakc-config uses the channel name when a service has no name;

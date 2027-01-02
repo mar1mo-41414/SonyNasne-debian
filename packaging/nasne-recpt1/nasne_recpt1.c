@@ -42,6 +42,7 @@
 #define SYS_execve 4011
 #define SYS_chdir  4012
 #define SYS_gettimeofday 4078
+#define SYS_clock_gettime 4263
 #define SYS_flock  4143
 #define SYS_rt_sigaction 4194
 #define SYS_rename 4038
@@ -119,11 +120,13 @@ static int logv;     /* --listen のときは常に1: 行程の節目をstderr(�
 static void lgx(const char *m, unsigned long v);
 static void msleep(unsigned long ms) { long ts[2]; ts[0] = ms / 1000; ts[1] = (ms % 1000) * 1000000; sys3(SYS_nanosleep, (long)ts, 0, 0); }
 static unsigned long now_ms(void);
-static unsigned long now_ms(void) { long tv[2]; sys3(SYS_gettimeofday, (long)tv, 0, 0); return tv[0] * 1000UL + tv[1] / 1000; }
+/* 経過時間を測る時計。時計合わせ(nasne-time-sync)で飛ばないよう、起動からの時間(CLOCK_MONOTONIC)を使う */
+static unsigned long now_ms(void) { long ts[2]; sys3(SYS_clock_gettime, 1, (long)ts, 0); return ts[0] * 1000UL + ts[1] / 1000000; }
+static unsigned long wall_ms(void) { long tv[2]; sys3(SYS_gettimeofday, (long)tv, 0, 0); return tv[0] * 1000UL + tv[1] / 1000; }	/* ログの時刻と、ほかのプロセスとファイルで共有する時刻だけ */
 
 static void lgx(const char *m, unsigned long v) {
     if (!logv) return;
-    { char b[12]; int i = 11; unsigned long t = now_ms() % 100000000UL; b[i] = 0; do { b[--i] = '0' + t % 10; t /= 10; } while (t); err("["); err(b + i); err("] "); }
+    { char b[12]; int i = 11; unsigned long t = wall_ms() % 100000000UL; b[i] = 0; do { b[--i] = '0' + t % 10; t /= 10; } while (t); err("["); err(b + i); err("] "); }
     err(m); err(" "); errhex(v); err("\n");
 }
 static volatile int last_sig;		/* 最後に受けたシグナル(終了の理由をログに残すため) */
@@ -714,7 +717,7 @@ static int sg_regen(const char *why) {	/* 担当: 親に作り直してもらい
     return 0;
 }
 static void sg_av_beat(int is_sat) {
-    unsigned long v[2], t = now_ms(); long f;
+    unsigned long v[2], t = wall_ms(); long f;
     if (!sg_using || (sg_av_ms && t - sg_av_ms < 1000)) return;
     sg_av_ms = t; v[0] = t; v[1] = sg_no;
     f = sys3(SYS_open, (long)(is_sat ? SG_AV_S : SG_AV_T), 0x301, 0644);
@@ -727,12 +730,17 @@ static int sg_other_av_ok(int is_sat) {	/* もう一方の系統が、同じ世�
     f = sys3(SYS_open, (long)(is_sat ? SG_AV_T : SG_AV_S), 0, 0);
     if (f < 0) return 0;
     n = sys3(SYS_read, f, (long)v, sizeof(v)); sys3(SYS_close, f, 0, 0);
-    return n == sizeof(v) && now_ms() - v[0] < 2000 && v[1] == sg_no;
+    return n == sizeof(v) && (long)(wall_ms() - v[0]) < 2000 && v[1] == sg_no;
 }
 static int open_secured(struct svc *s, int is_sat, int allow_regen);
 static int h264_mode;		/* --h264: 本体の専用回路で H.264 に変換して出す(既定は放送の映像のまま) */
 static int h264_prog;		/* --h264-progressive: プログレッシブにして、GOP ごとに IDR を入れる(既定は放送のインターレースのまま) */
 static unsigned long h264_bps = 8000000;	/* --h264-bitrate: 映像の目標ビットレート(bit/s) */
+#define H264_BPS_MIN 1000000UL
+#define H264_BPS_MAX 10000000UL
+/* URL の progressive= / bitrate= / size= で、受信ごとに変えられる画質。書かれなければ起動時の指定(h264_prog / h264_bps)と、放送のままの大きさ */
+struct h264_q { unsigned long prog, bps, hd720; };
+static int h264_720;		/* 1=1280x720 に縮める */
 static unsigned long h264_port;	/* --h264-listen: このポートに来た要求だけ H.264 で返す(--listen のポートは放送の映像のまま) */
 static int open_streams_inner(struct svc *s, int is_sat) {
     unsigned long rv, i; int tries;
@@ -814,6 +822,7 @@ static int open_secured(struct svc *s, int is_sat, int allow_regen) {
         set(0x138, 0x10); set(0x140, 0xd00000); set(0x144, 3); set(0x148, 4);
         set(0x608, 0); set(0x67c, 0); set(0x898, 0); set(0x924, 0); set(0x940, 0x503); set(0x94c, 1);
         set(0x950, h264_bps); set(0x954, 3); set(0x958, 4); set(0x964, 3000000); set(0x968, 3); set(0x96c, 4);
+        if (h264_720) { set(0xec, 1280); set(0xf0, 720); set(0x94c, 0); }	/* 0x94c: 0=上の大きさにする、1=入力の大きさのまま */
         if (h264_prog) { set(0x608, 1); set(0x924, 2); }	/* 0x608 bit0: GOP ごとに IDR(FORCEIDR)。0x924: プログレッシブ */
     }
     rv = ioc(ob_sec, 0x9ec, 0x30, 2000);
@@ -1140,7 +1149,7 @@ static int acquire_tuner(int is_sat) {
         unsigned long last_close = 0;
         sys3(SYS_lseek, lockfd, 0, 0);
         if (sys3(SYS_read, lockfd, (long)&last_close, sizeof(last_close)) == sizeof(last_close)) {
-            unsigned long now = now_ms();
+            unsigned long now = wall_ms();
             if (now >= last_close && (now - last_close) < 300) {
                 msleep(300 - (now - last_close));
             }
@@ -1173,7 +1182,7 @@ static void release_tuner(void) {
     if (!owner_keep_g) fd = -1;
     if (legacyfd >= 0) { sys3(SYS_close, legacyfd, 0, 0); legacyfd = -1; }
     if (lockfd >= 0) {
-        unsigned long t = now_ms();
+        unsigned long t = wall_ms();
         sys3(SYS_lseek, lockfd, 0, 0);
         sys3(SYS_write, lockfd, (long)&t, sizeof(t)); /* 次のセッションのために終了時刻を記録 */
         sys3(SYS_close, lockfd, 0, 0);                 /* flock も解放される */
@@ -1486,16 +1495,16 @@ static int h264_acquire(int is_sat) {		/* 0=取れた、3=ほかの受信が変�
     if (sys3(SYS_flock, h264_lockfd, 2 | 4, 0) < 0) { sys3(SYS_close, h264_lockfd, 0, 0); h264_lockfd = -1; return 3; }
     if (sys3(SYS_read, h264_lockfd, (long)v, sizeof(v)) == sizeof(v)) {
         if (v[0] && v[0] != k && !h264_recover(v[0])) { sys3(SYS_close, h264_lockfd, 0, 0); h264_lockfd = -1; return 3; }	/* 同じ系統の残りは acquire_tuner が閉じる */
-        t = now_ms() - v[1];
+        t = wall_ms() - v[1];
         if (!v[0] && t < H264_SETTLE_MS) msleep(H264_SETTLE_MS - t);
     }
-    v[0] = k; v[1] = now_ms();
+    v[0] = k; v[1] = wall_ms();
     sys3(SYS_lseek, h264_lockfd, 0, 0); sys3(SYS_write, h264_lockfd, (long)v, sizeof(v));
     return 0;
 }
 static void h264_release(void) {
     unsigned long v[2];
-    v[0] = 0; v[1] = now_ms();
+    v[0] = 0; v[1] = wall_ms();
     sys3(SYS_lseek, h264_lockfd, 0, 0); sys3(SYS_write, h264_lockfd, (long)v, sizeof(v));
     sys3(SYS_close, h264_lockfd, 0, 0); h264_lockfd = -1;
 }
@@ -1619,20 +1628,56 @@ static void sdt_parse(const unsigned char *s) {
         e = de;
     }
 }
+/* PID 0x11 のセクションの組み立て(SDT 専用)。衛星は他 TS の SDT・BAT が詰めて並び、自 TS の SDT の末尾と
+ * 次のセクションの先頭が同じパケットに入る。feed() は末尾側を捨てるので、局名が取れないことがある(Issue #15) */
+static unsigned char sdt_buf[1300]; static unsigned long sdt_have, sdt_cc; static unsigned sdt_seen; static int sdt_done;
+static void sdt_take(void) {	/* 揃ったセクションを先頭から順に取り出す */
+    unsigned long ln, k;
+    while (sdt_have >= 3) {
+        if (sdt_buf[0] == 0xff) { sdt_have = 0; return; }	/* 詰め物 */
+        ln = (((sdt_buf[1] & 0xf) << 8) | sdt_buf[2]) + 3;
+        if (ln > 1024) { sdt_have = 0; return; }
+        if (sdt_have < ln) return;
+        if (sdt_buf[0] == 0x42 && ln >= 15) {
+            unsigned sn = sdt_buf[6], ls = sdt_buf[7];
+            if (!(sdt_seen & (1u << (sn & 7)))) { sdt_seen |= 1u << (sn & 7); sdt_parse(sdt_buf); }
+            if (sdt_seen == (1u << ((ls & 7) + 1)) - 1) sdt_done = 1;
+        }
+        for (k = ln; k < sdt_have; k++) sdt_buf[k - ln] = sdt_buf[k];
+        sdt_have -= ln;
+    }
+}
+static void sdt_add(const unsigned char *p, unsigned long n) {
+    while (n-- && sdt_have < sizeof(sdt_buf)) sdt_buf[sdt_have++] = *p++;
+    sdt_take();
+}
+static void sdt_feed(const unsigned char *q) {
+    unsigned long af = (q[3] >> 4) & 3, cc = q[3] & 0xf, pln = 184; const unsigned char *pl = q + 4;
+    if ((((q[1] & 0x1f) << 8) | q[2]) != 0x11 || !(af & 1)) return;
+    if (af & 2) { if (q[4] >= 183) return; pl = q + 5 + q[4]; pln = 183 - q[4]; }
+    if (sdt_have) {
+        if (cc == sdt_cc) return;			/* 重複パケット */
+        if (cc != ((sdt_cc + 1) & 0xf)) sdt_have = 0;	/* 欠けたら、集めかけは捨てる */
+    }
+    sdt_cc = cc;
+    if (q[1] & 0x40) {
+        unsigned long ptr = pl[0];
+        if (ptr + 1 > pln) return;
+        if (sdt_have) sdt_add(pl + 1, ptr);		/* 前のセクションの末尾 */
+        sdt_have = 0;
+        sdt_add(pl + 1 + ptr, pln - 1 - ptr);
+    } else if (sdt_have) sdt_add(pl, pln);
+}
 /* PSIストリームから PID 0x11 の SDT(自TS, table_id 0x42)を集める */
 static void collect_sdt(unsigned long tmo_ms) {
-    unsigned long t0 = now_ms(); unsigned seen = 0;
-    nsdt = 0; sec_nsec = 1; sec_pid[0] = 0x11; sec_have[0] = 0;
+    unsigned long t0 = now_ms();
+    nsdt = 0; sdt_have = 0; sdt_seen = 0; sdt_done = 0;
     while (now_ms() - t0 < tmo_ms && !stop_flag) {
         unsigned char *p; unsigned long sz, k;
         if (!recv_pt(500, &p, &sz)) continue;
         for (k = 0; k + 188 <= sz; k += 188) if (p[k] == 0x47) {
-            feed(p + k);
-            if (sec_complete(0)) {
-                unsigned char *s = sec_buf[0];
-                if (s[0] == 0x42) { unsigned sn = s[6], ls = s[7]; if (!(seen & (1u << (sn & 7)))) { seen |= 1u << (sn & 7); sdt_parse(s); } if (seen == (1u << (ls + 1)) - 1) return; }
-                sec_have[0] = 0;
-            }
+            sdt_feed(p + k);
+            if (sdt_done) return;
         }
     }
 }
@@ -1645,8 +1690,8 @@ static const char *sdt_name(unsigned long sid) { int k; for (k = 0; k < nsdt; k+
 static long cache_fd = -1;
 
 /* チャンネルスキャン: UHF 13〜62 を順に選局し、ロックしたものについてサービス一覧を出力 */
-/* 衛星の SDT は約 3 秒おきに届くことがある(2 秒待ちでは局名が空になる。Issue #15)。そろえば早く抜ける */
-#define SAT_SDT_MS 5000
+/* 衛星の SDT は約 3 秒おきに届くことがある(短いと局名が空になる。Issue #15)。そろえば早く抜けるので、長く待つのは取れないときだけ */
+#define SAT_SDT_MS 10000
 /* BSスキャン用トランスポンダ・スロット一覧 */
 static const struct { unsigned char ch; unsigned char slot; } BS_SCAN_TP[] = {
     { 1, 0 }, { 1, 1 }, { 1, 2 },
@@ -1879,7 +1924,7 @@ static void send_playlist(int sock, const char *req) {
  * accept の合間に排出し在庫数を減らす。親の先読みは poll で待ち時間 (3秒) を付け、
  * 何も送らない接続で親が固まらないようにする。 */
 #define OWNER_MSG_MAGIC 0x4f574e52UL	/* "OWNR" */
-struct owner_req { unsigned long magic, freq_val, ts_id, want_sid, dur_ms, si, rsv0, h264; };
+struct owner_req { unsigned long magic, freq_val, ts_id, want_sid, dur_ms, si, rsv0, h264, prog, bps, hd720; };	/* prog / bps / hd720: この要求の H.264 の画質(h264 が 0 なら使わない) */
 
 #define OWNER_QUEUE_MAX 4				/* U8: 担当1つあたりの在庫上限 (処理中1 + キュー3) */
 #define OWNER_QUEUE_WAIT_MS 30000UL			/* U8: 要求がキューで待てる上限 (超過は担当側で 503) */
@@ -1893,13 +1938,15 @@ static volatile int parent_term;	/* 親側: SIGTERM/SIGINT を受けた */
  * 成功したら 1 を返し、結果を出力引数へ入れる。0 は解釈不能 (呼び出し側が 400 を返す)。
  * 従来は listen_port の子プロセス内にあった解釈を関数化したもので、解釈規則は従来と同一。
  * 担当方式の振り分け (親) と従来方式 (子) が共用する。 */
-static int parse_tuner_target(const char *p, char *ch_buf, int *is_sat, unsigned long *freq_val, unsigned long *ts_id, unsigned long *want_sid, unsigned long *dur_ms, int *si) {
+static int q_bad;		/* 直前の解釈で、progressive= / bitrate= の値が正しくなかった(400 の本文を変えるため) */
+static int parse_tuner_target(const char *p, char *ch_buf, int *is_sat, unsigned long *freq_val, unsigned long *ts_id, unsigned long *want_sid, unsigned long *dur_ms, int *si, struct h264_q *q) {
     int ci = 0, sat = 0, sival = 0;
     unsigned long sid = 0, tsid = 0, sec = 0, parsed_ts_id = 0, freq = 0;
     while (*p && *p != '?' && *p != '&' && *p != ' ' && *p != '\r' && *p != '\n' && ci < 31) {
         ch_buf[ci++] = *p++;
     }
     ch_buf[ci] = 0;
+    q->prog = h264_prog ? 1 : 0; q->bps = h264_bps; q->hd720 = 0; q_bad = 0;
     while (*p == '?' || *p == '&') {
         p++;
         if (starts(p, "sid=")) {
@@ -1913,7 +1960,20 @@ static int parse_tuner_target(const char *p, char *ch_buf, int *is_sat, unsigned
             else while (*p >= '0' && *p <= '9') { tsid = tsid * 10 + (*p - '0'); p++; }
         } else if (starts(p, "sec=")) { p += 4; while (*p >= '0' && *p <= '9') { sec = sec * 10 + (*p - '0'); p++; } }
         else if (starts(p, "si=")) { p += 3; sival = (*p == '1'); while (*p >= '0' && *p <= '9') p++; }
+        else if (starts(p, "progressive=")) {		/* H.264 で返すときだけ効く。1=プログレッシブ、0=放送のまま(インターレース) */
+            p += 12;
+            if ((*p == '0' || *p == '1') && !(p[1] >= '0' && p[1] <= '9')) q->prog = (unsigned long)(*p++ - '0'); else q_bad = 1;
+        } else if (starts(p, "size=")) {		/* 同上。720=1280x720 に縮める。無ければ放送のままの大きさ */
+            p += 5;
+            if (starts(p, "720") && !(p[3] >= '0' && p[3] <= '9')) { q->hd720 = 1; p += 3; } else q_bad = 1;
+        } else if (starts(p, "bitrate=")) {		/* 同上。映像の目標(bit/s) */
+            unsigned long v = 0; int nd = 0;
+            p += 8;
+            while (*p >= '0' && *p <= '9') { if (nd++ < 8) v = v * 10 + (*p - '0'); p++; }	/* 8 桁までなら桁あふれしない */
+            if (!nd || nd > 8 || v < H264_BPS_MIN || v > H264_BPS_MAX) q_bad = 1; else q->bps = v;
+        }
         else break;
+        if (q_bad) return 0;		/* 違う画質で黙って始めない */
     }
     if (!parse_channel_str(ch_buf, &sat, &freq, &parsed_ts_id)) return 0;
     if (!tsid) tsid = parsed_ts_id;
@@ -2102,6 +2162,7 @@ static int owner_main(long sock, int band) {
             sys3(SYS_close, cfd, 0, 0); owner_state_write(band, 0); owner_send_done(sock, band); continue;
         }
         si_only = (int)rq.si; h264_mode = (int)rq.h264;
+        if (h264_mode) { h264_prog = (int)rq.prog; h264_bps = rq.bps; h264_720 = (int)rq.hd720; }
         olgx(band, "session dispatch freq", rq.freq_val);
         session(band, rq.freq_val, rq.ts_id, rq.want_sid, rq.dur_ms, cfd, 1);
         sys3(SYS_close, cfd, 0, 0);
@@ -2192,18 +2253,18 @@ static void set_parent_sig(void) {
 static int route_to_owner(long c, const char *req, int h264) {
     const char *p; char ch_buf[32]; int is_sat = 0, siv = 0, tries, band;
     unsigned long freq_val = 0, ts_id = 0, sid = 0, dur = 0;
-    struct owner_req rq;
+    struct owner_req rq; struct h264_q q;
     if (!(req[0] == 'G' && req[1] == 'E' && req[2] == 'T' && req[3] == ' ')) return 0;
     p = req + 4;
     if (*p == '/') p++;
     if (starts(p, "status") || starts(p, "playlist") || starts(p, "scan")) return 0;	/* U5/U7: SI 巡回以外の管理系は従来方式のまま。scan は担当と系統ロックで競合し得るが従来と同じ */
     if (starts(p, "tuner/")) p += 6;
-    if (!parse_tuner_target(p, ch_buf, &is_sat, &freq_val, &ts_id, &sid, &dur, &siv)) return 0;	/* 解釈不能は子が 400 を返す */
+    if (!parse_tuner_target(p, ch_buf, &is_sat, &freq_val, &ts_id, &sid, &dur, &siv, &q)) return 0;	/* 解釈不能は子が 400 を返す */
     band = is_sat ? 1 : 0;
     owner_drain_notes(band);
     if (owners[band].inflight >= OWNER_QUEUE_MAX) { olgx(band, "queue full, parent answers 503", freq_val); return -1; }
     rq.magic = OWNER_MSG_MAGIC; rq.freq_val = freq_val; rq.ts_id = ts_id; rq.want_sid = sid;
-    rq.dur_ms = dur; rq.si = (unsigned long)siv; rq.rsv0 = now_ms(); rq.h264 = (unsigned long)h264;	/* rsv0 = 投入時刻 (U8 の待ち上限判定用) */
+    rq.dur_ms = dur; rq.si = (unsigned long)siv; rq.rsv0 = now_ms(); rq.h264 = (unsigned long)h264; rq.prog = q.prog; rq.bps = q.bps; rq.hd720 = q.hd720;	/* rsv0 = 投入時刻 (U8 の待ち上限判定用) */
     for (tries = 0; tries < 2; tries++) {
         if (!owner_alive(band)) { owners[band].pid = -1; if (owner_start(band) < 0) return 0; }
         if (owner_send_req(owners[band].sock, (int)c, &rq) == 0) { owners[band].inflight++; olgx(band, "request routed", freq_val); return 1; }
@@ -2342,12 +2403,14 @@ static int listen_port(unsigned long port) {
             }
             if (starts(p, "tuner/")) p += 6;                                   /* /tuner/<ch>?sid=0xNNNN&sec=N  または /<ch>?... */
             {
-                char ch_buf[32]; int is_sat = 0, siv = 0; unsigned long freq_val = 0, ts_id = 0, sid2 = 0, dur = 0;
-                if (!parse_tuner_target(p, ch_buf, &is_sat, &freq_val, &ts_id, &sid2, &dur, &siv)) {
+                char ch_buf[32]; int is_sat = 0, siv = 0; unsigned long freq_val = 0, ts_id = 0, sid2 = 0, dur = 0; struct h264_q q;
+                if (!parse_tuner_target(p, ch_buf, &is_sat, &freq_val, &ts_id, &sid2, &dur, &siv, &q)) {
+                    if (q_bad) { http_status(c, "HTTP/1.0 400 Bad Request", "progressive must be 0 or 1, bitrate must be 1000000-10000000 (bit/s), size must be 720.\n"); sys3(SYS_exit, 0, 0, 0); }
                     http_status(c, "HTTP/1.0 400 Bad Request", "channel must be UHF 13-62 (e.g. 31), BS<odd 1-23>[_<slot>] (e.g. BS15_0 or BS1), or CS<even 2-24> (e.g. CS2). Mirakurun BS channel names 101-256 are not supported: scan with useSubCh=1 (BS01_0 style). Add ?sid=0x<serviceId>.\n");
                     sys3(SYS_exit, 0, 0, 0);
                 }
                 si_only = siv; h264_mode = h264;
+                if (h264_mode) { h264_prog = (int)q.prog; h264_bps = q.bps; h264_720 = (int)q.hd720; }
                 set_sig(SIGINT_); set_sig(SIGTERM_); set_sig(SIGPIPE_);
                 session(is_sat, freq_val, ts_id, sid2, dur, (int)c, 1);
                 sys3(SYS_close, c, 0, 0);
@@ -2427,7 +2490,7 @@ int main_c(long *sp) {
         else if (streq(a, "--h264-listen") && ai + 1 < argc) h264_port = parse_dec(argv[++ai]);	/* --listen と一緒に使う */
         else if (streq(a, "--h264-bitrate") && ai + 1 < argc) {
             h264_mode = 1; h264_bps = parse_dec(argv[++ai]);
-            if (h264_bps < 1000000 || h264_bps > 10000000) { err("--h264-bitrate は 1000000〜10000000 で指定してください\n"); return 2; }
+            if (h264_bps < H264_BPS_MIN || h264_bps > H264_BPS_MAX) { err("--h264-bitrate は 1000000〜10000000 で指定してください\n"); return 2; }
         }
         else if (streq(a, "--bs-power")) bs_power = 1;       /* 衛星の初期化でアンテナ給電(約15V)を入れる。CATV・ブースターには使わない。既定は OFF */
         else if (streq(a, "--dual-tuner")) dual_mode = 1;       /* 地デジと衛星を同時に使う(試験的)。既定は従来どおり1系統 */

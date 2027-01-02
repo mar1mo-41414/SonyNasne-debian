@@ -59,7 +59,8 @@ def main(argv):
         os.execvp(COLLECT[0], COLLECT + argv)
 
     os.makedirs(CACHE_DIR, exist_ok=True)
-    child = subprocess.Popen(COLLECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    # bufsize=0 にしない。readline() が 1 バイトずつ読んで中継が遅れ、数日先の番組表が欠ける(Issue #15)
+    child = subprocess.Popen(COLLECT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     cut = threading.Event()
     threading.Thread(target=relay, args=(child.stdin, cut), daemon=True).start()
 
