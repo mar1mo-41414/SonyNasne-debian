@@ -731,6 +731,9 @@ static int sg_other_av_ok(int is_sat) {	/* もう一方の系統が、同じ世�
 }
 static int open_secured(struct svc *s, int is_sat, int allow_regen);
 static int h264_mode;		/* --h264: 本体の専用回路で H.264 に変換して出す(既定は放送の映像のまま) */
+static int h264_prog;		/* --h264-progressive: プログレッシブにして、GOP ごとに IDR を入れる(既定は放送のインターレースのまま) */
+static unsigned long h264_bps = 8000000;	/* --h264-bitrate: 映像の目標ビットレート(bit/s) */
+static unsigned long h264_port;	/* --h264-listen: このポートに来た要求だけ H.264 で返す(--listen のポートは放送の映像のまま) */
 static int open_streams_inner(struct svc *s, int is_sat) {
     unsigned long rv, i; int tries;
     /* B-CAS ジェネリックストリーム */
@@ -807,10 +810,11 @@ static int open_secured(struct svc *s, int is_sat, int allow_regen) {
     set(0x8b0, 2); set(0x8b4, 0x400); set(0x924, 2); set(0x940, 0xf03); set(0x950, 0x1e8480); set(0x954, 2); set(0x958, 3);
     set(0x964, 0x1e8480); set(0x968, 2); set(0x96c, 3); set(0x978, 1); set(0x980, 2);
     if (h264_mode) {		/* 純正の「ストリーム2」の値との差分(docs/12 §3、Issue #33)。H.264 8Mbps。解像度とインターレースは入力に従う */
-        set(0xb0, 0x80002); set(0xe0, 9); set(0xe4, 8000000); set(0xe8, 60); set(0x12c, 12000000);
+        set(0xb0, 0x80002); set(0xe0, 9); set(0xe4, h264_bps); set(0xe8, 60); set(0x12c, h264_bps / 2 * 3);
         set(0x138, 0x10); set(0x140, 0xd00000); set(0x144, 3); set(0x148, 4);
         set(0x608, 0); set(0x67c, 0); set(0x898, 0); set(0x924, 0); set(0x940, 0x503); set(0x94c, 1);
-        set(0x950, 8000000); set(0x954, 3); set(0x958, 4); set(0x964, 3000000); set(0x968, 3); set(0x96c, 4);
+        set(0x950, h264_bps); set(0x954, 3); set(0x958, 4); set(0x964, 3000000); set(0x968, 3); set(0x96c, 4);
+        if (h264_prog) { set(0x608, 1); set(0x924, 2); }	/* 0x608 bit0: GOP ごとに IDR(FORCEIDR)。0x924: プログレッシブ */
     }
     rv = ioc(ob_sec, 0x9ec, 0x30, 2000);
     lgx("open_streams SECUREDTS rv", rv);
@@ -1202,14 +1206,20 @@ static int other_sessions_active(void) {
     return busy;
 }
 
+static int cors;		/* --cors: 別のオリジン(ポート)のページの JavaScript が応答を読めるようにする。既定は付けない */
+/* 応答ヘッダーの終わり(空行)。--cors のときは許可ヘッダーを足す */
+static void http_end_headers(int sock) {
+    const char *h = cors ? "Access-Control-Allow-Origin: *\r\n\r\n" : "\r\n";
+    sys3(4004, sock, (long)h, slen(h));
+}
 static void http_status(int sock, const char *line, const char *body) {
     sys3(4004, sock, (long)line, slen(line));
-    { const char *h2 = "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n"; sys3(4004, sock, (long)h2, slen(h2)); }
+    { const char *h2 = "\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n"; sys3(4004, sock, (long)h2, slen(h2)); http_end_headers(sock); }
     sys3(4004, sock, (long)body, slen(body));
 }
 static void send_headers(int sock) {
-    const char *h = "HTTP/1.0 200 OK\r\nContent-Type: video/MP2T\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
-    sys3(4004, sock, (long)h, slen(h));
+    const char *h = "HTTP/1.0 200 OK\r\nContent-Type: video/MP2T\r\nCache-Control: no-cache\r\nConnection: close\r\n";
+    sys3(4004, sock, (long)h, slen(h)); http_end_headers(sock);
 }
 
 /* 受信中に PMT の音声の組が変わった(開いていない音声 PID が出た。pmt_watch_feed)とき、復号ストリームだけを閉じて、新しい PMT の
@@ -1237,7 +1247,7 @@ static int reopen_audio(struct svc *s, int is_sat) {
 
 /* 1回の選局+受信セッション。http>0 のとき out_fd がソケットで、準備できた時点でHTTPヘッダを送る。戻り値は終了コード */
 static int si_only;		/* HTTP の ?si=1: SI(PAT/NIT/SDT/EIT/TOT 等)だけを出す。B-CAS の ACTIVATE も復号ストリームも使わない(番組表の取得用。視聴中の別系統に影響しない) */
-static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsigned long want_sid, unsigned long dur_ms, int ofd, int http) {
+static int session_body(int is_sat, unsigned long freq_val, unsigned long ts_id, unsigned long want_sid, unsigned long dur_ms, int ofd, int http) {
     int rc, sel; struct svc *s; unsigned long t_start, nto = 0;
     out_fd = ofd; olen = 0; out_fail = 0; stop_flag = 0; term_flag = 0; prev_pt = prev_sec = 0xff; h_pt0 = h_pt1 = h_sec0 = h_sec1 = 0; sg_using = sg_regen_tried = 0; sg_av_ms = 0; pmt_watch_reset(); opened_na = 0;
     if (!owner_keep_g) h_g0 = h_g1 = 0;		/* 段階2: 担当が保持する GENERIC のハンドルはセッションをまたいで消さない */
@@ -1439,6 +1449,70 @@ static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsi
     release_tuner();
     lgx("session end", 0);
     return (out_fail && !http) ? 1 : 0;
+}
+
+/* ---- H.264 変換は本体全体で 1 本だけ ----
+ * 2 本目の H.264 の復号ストリームを開くと、変換チップのファームが止まり、先の受信も止まって、再起動するまで受信できない
+ * (2027-01-02、CECH-ZNR1J、fw_secondary=24。地デジ+BS)。そこで、チップに触る前にこのロックを取り、取れなければ「使用中」で断る。
+ * ファイルの中身は、使っている系統のジャーナル(1=L 2=T 3=S、0=終了処理済み)と、最後に閉じた時刻。 */
+#define LOCK_H264	"/tmp/nasne-recpt1-h264.lock"
+#define H264_SETTLE_MS	500
+static long h264_lockfd = -1;
+static const char *jn_path(unsigned long k) { return k == 3 ? JN_S : k == 2 ? JN_T : JN_L; }
+/* 前に H.264 を使ったプロセスが異常終了していたら、ファーム側に残った変換のストリームを閉じる。閉じたか、残っていなければ 1 */
+static int h264_recover(unsigned long k) {
+    unsigned long v[2]; long f, n, lk, save = fd; const char *sj = jn_file; int ok = 0;
+    f = sys3(SYS_open, (long)jn_path(k), 0, 0);
+    if (f < 0) return 1;				/* ジャーナルが無い: 残っていない */
+    n = sys3(SYS_read, f, (long)v, sizeof(v)); sys3(SYS_close, f, 0, 0);
+    if (n == sizeof(v) && v[0] == JN_MAGIC && sys3(SYS_kill, (long)v[1], 0, 0) >= 0) return 1;	/* その系統は、もう次の受信が始まっている(始めるときに残りを閉じている) */
+    lk = sys3(SYS_open, (long)(k == 3 ? LOCK_S : k == 2 ? LOCK_T : LOCK_LEGACY), 0x100 | 2, 0644);
+    if (lk < 0) return 0;
+    if (sys3(SYS_flock, lk, 2 | 4, 0) >= 0) {
+        fd = sys3(SYS_open, (long)"/dev/vixs/xcodedrv", 2, 0);
+        if (fd >= 0) {
+            if (fw_alive()) { jn_file = jn_path(k); jn_recover(); ok = 1; }
+            sys3(SYS_close, fd, 0, 0);
+        }
+        fd = save; jn_file = sj;
+    }
+    sys3(SYS_close, lk, 0, 0);
+    return ok;
+}
+static int h264_acquire(int is_sat) {		/* 0=取れた、3=ほかの受信が変換中 */
+    unsigned long v[2], k = dual_mode ? (is_sat ? 3 : 2) : 1, t;
+    h264_lockfd = sys3(SYS_open, (long)LOCK_H264, 0x100 | 2, 0644);
+    if (h264_lockfd < 0) return 3;
+    if (sys3(SYS_flock, h264_lockfd, 2 | 4, 0) < 0) { sys3(SYS_close, h264_lockfd, 0, 0); h264_lockfd = -1; return 3; }
+    if (sys3(SYS_read, h264_lockfd, (long)v, sizeof(v)) == sizeof(v)) {
+        if (v[0] && v[0] != k && !h264_recover(v[0])) { sys3(SYS_close, h264_lockfd, 0, 0); h264_lockfd = -1; return 3; }	/* 同じ系統の残りは acquire_tuner が閉じる */
+        t = now_ms() - v[1];
+        if (!v[0] && t < H264_SETTLE_MS) msleep(H264_SETTLE_MS - t);
+    }
+    v[0] = k; v[1] = now_ms();
+    sys3(SYS_lseek, h264_lockfd, 0, 0); sys3(SYS_write, h264_lockfd, (long)v, sizeof(v));
+    return 0;
+}
+static void h264_release(void) {
+    unsigned long v[2];
+    v[0] = 0; v[1] = now_ms();
+    sys3(SYS_lseek, h264_lockfd, 0, 0); sys3(SYS_write, h264_lockfd, (long)v, sizeof(v));
+    sys3(SYS_close, h264_lockfd, 0, 0); h264_lockfd = -1;
+}
+static int session(int is_sat, unsigned long freq_val, unsigned long ts_id, unsigned long want_sid, unsigned long dur_ms, int ofd, int http) {
+    int rc; unsigned long w, lim = http ? BUSY_WAIT_MS : cli_wait ? CLI_BUSY_WAIT_MS : 0;
+    if (!h264_mode || si_only) return session_body(is_sat, freq_val, ts_id, want_sid, dur_ms, ofd, http);
+    stop_flag = 0;				/* 担当では、前の受信の終わり(切断)で立ったまま */
+    rc = h264_acquire(is_sat);
+    for (w = 0; w < lim && rc == 3 && !stop_flag && !term_flag; w += 100) { msleep(100); rc = h264_acquire(is_sat); }
+    if (rc) {
+        err("H.264 変換は使用中(同時に 1 本だけ)\n");
+        if (http) http_status(ofd, "HTTP/1.0 503 Service Unavailable", "h264 encoder busy\n");
+        return 3;
+    }
+    rc = session_body(is_sat, freq_val, ts_id, want_sid, dur_ms, ofd, http);
+    h264_release();
+    return rc;
 }
 
 static void hexw(unsigned long v) { char b[9]; int i, started = 0, o = 0; for (i = 0; i < 8; i++) { int n = (v >> ((7 - i) * 4)) & 0xf; if (n || started || i == 7) { b[o++] = n < 10 ? '0' + n : 'a' + n - 10; started = 1; } } b[o] = 0; sys3(4004, out_fd, (long)b, o); }
@@ -1776,7 +1850,7 @@ static void send_playlist(int sock, const char *req) {
         }
     }
 #undef OPUT
-    { const char *h = "HTTP/1.0 200 OK\r\nContent-Type: audio/x-mpegurl; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"; sys3(4004, sock, (long)h, slen(h)); }
+    { const char *h = "HTTP/1.0 200 OK\r\nContent-Type: audio/x-mpegurl; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n"; sys3(4004, sock, (long)h, slen(h)); http_end_headers(sock); }
     sys3(4004, sock, (long)out, on);
 }
 
@@ -1803,7 +1877,7 @@ static void send_playlist(int sock, const char *req) {
  * accept の合間に排出し在庫数を減らす。親の先読みは poll で待ち時間 (3秒) を付け、
  * 何も送らない接続で親が固まらないようにする。 */
 #define OWNER_MSG_MAGIC 0x4f574e52UL	/* "OWNR" */
-struct owner_req { unsigned long magic, freq_val, ts_id, want_sid, dur_ms, si, rsv0, rsv1; };
+struct owner_req { unsigned long magic, freq_val, ts_id, want_sid, dur_ms, si, rsv0, h264; };
 
 #define OWNER_QUEUE_MAX 4				/* U8: 担当1つあたりの在庫上限 (処理中1 + キュー3) */
 #define OWNER_QUEUE_WAIT_MS 30000UL			/* U8: 要求がキューで待てる上限 (超過は担当側で 503) */
@@ -2025,7 +2099,7 @@ static int owner_main(long sock, int band) {
             http_status(cfd, "HTTP/1.0 503 Service Unavailable", "tuner busy\n");
             sys3(SYS_close, cfd, 0, 0); owner_state_write(band, 0); owner_send_done(sock, band); continue;
         }
-        si_only = (int)rq.si;
+        si_only = (int)rq.si; h264_mode = (int)rq.h264;
         olgx(band, "session dispatch freq", rq.freq_val);
         session(band, rq.freq_val, rq.ts_id, rq.want_sid, rq.dur_ms, cfd, 1);
         sys3(SYS_close, cfd, 0, 0);
@@ -2113,7 +2187,7 @@ static void set_parent_sig(void) {
  * 503 を返すべきなら -1 を返す。担当が死んでいたら再起動を試み、それでも送れなければ
  * 0 (従来方式へフォールバック) にする。dual 時は担当と従来方式の子が系統ロックで
  * 排他されるため、フォールバックしても同時に走ることはない (段階1・2 と同じ)。 */
-static int route_to_owner(long c, const char *req) {
+static int route_to_owner(long c, const char *req, int h264) {
     const char *p; char ch_buf[32]; int is_sat = 0, siv = 0, tries, band;
     unsigned long freq_val = 0, ts_id = 0, sid = 0, dur = 0;
     struct owner_req rq;
@@ -2127,7 +2201,7 @@ static int route_to_owner(long c, const char *req) {
     owner_drain_notes(band);
     if (owners[band].inflight >= OWNER_QUEUE_MAX) { olgx(band, "queue full, parent answers 503", freq_val); return -1; }
     rq.magic = OWNER_MSG_MAGIC; rq.freq_val = freq_val; rq.ts_id = ts_id; rq.want_sid = sid;
-    rq.dur_ms = dur; rq.si = (unsigned long)siv; rq.rsv0 = now_ms(); rq.rsv1 = 0;	/* rsv0 = 投入時刻 (U8 の待ち上限判定用) */
+    rq.dur_ms = dur; rq.si = (unsigned long)siv; rq.rsv0 = now_ms(); rq.h264 = (unsigned long)h264;	/* rsv0 = 投入時刻 (U8 の待ち上限判定用) */
     for (tries = 0; tries < 2; tries++) {
         if (!owner_alive(band)) { owners[band].pid = -1; if (owner_start(band) < 0) return 0; }
         if (owner_send_req(owners[band].sock, (int)c, &rq) == 0) { owners[band].inflight++; olgx(band, "request routed", freq_val); return 1; }
@@ -2137,19 +2211,29 @@ static int route_to_owner(long c, const char *req) {
     return 0;
 }
 
-static int listen_port(unsigned long port) {
-    long ls, one = 1; unsigned char sa[16]; unsigned long sg[6];
-    int i;
-    /* SIGCHLD(MIPSは18)を無視して子プロセスを回収 */
-    sg[0] = 0; sg[1] = 1; sg[2] = sg[3] = sg[4] = sg[5] = 0; sys6(SYS_rt_sigaction, 18, (long)sg, 0, 16, 0, 0);
-    g_listen_fd = ls = sys3(4183, 2, 2, 0);                                                    /* socket(AF_INET, SOCK_STREAM(MIPS=2), 0) */
-    if (ls < 0) { err("socket失敗\n"); return 1; }
+static long open_listen(unsigned long port) {
+    long ls, one = 1; unsigned char sa[16]; int i;
+    ls = sys3(4183, 2, 2, 0);                                                    /* socket(AF_INET, SOCK_STREAM(MIPS=2), 0) */
+    if (ls < 0) { err("socket失敗\n"); return -1; }
     sys6(4181, ls, 0xffff, 4, (long)&one, 4, 0);                                  /* SOL_SOCKET(MIPS=0xffff), SO_REUSEADDR(=4) */
     for (i = 0; i < 16; i++) sa[i] = 0;
     sa[0] = 2; sa[2] = (port >> 8) & 0xff; sa[3] = port & 0xff;                  /* AF_INET(リトルエンディアンの16ビットなので先頭バイト。2.6.29 は family を見なかったが、新しいカーネルは見る)、ポート(ネットワークバイトオーダー)、0.0.0.0 */
-    if (sys3(4169, ls, (long)sa, 16) < 0) { err("bind失敗\n"); return 1; }
+    if (sys3(4169, ls, (long)sa, 16) < 0) { err("bind失敗\n"); sys3(SYS_close, ls, 0, 0); return -1; }
     sys3(4174, ls, 8, 0);
     err("nasne-recpt1: listening on port "); errhex(port); err(" (hex)\n");
+    return ls;
+}
+static int listen_port(unsigned long port) {
+    long ls, lh = -1; unsigned long sg[6];
+    /* SIGCHLD(MIPSは18)を無視して子プロセスを回収 */
+    sg[0] = 0; sg[1] = 1; sg[2] = sg[3] = sg[4] = sg[5] = 0; sys6(SYS_rt_sigaction, 18, (long)sg, 0, 16, 0, 0);
+    g_listen_fd = ls = open_listen(port);
+    if (ls < 0) return 1;
+    if (h264_port) {			/* 2 つ目のポート。poll で待つので、accept で止まらないようにする */
+        lh = open_listen(h264_port);
+        if (lh < 0) return 1;
+        sys3(4055, ls, 4, 0x80); sys3(4055, lh, 4, 0x80);	/* fcntl(F_SETFL, O_NONBLOCK(MIPS=0x80))。受けた接続には引き継がれない */
+    }
     if (dual_mode) {			/* 担当プロセス方式 (段階3: 両系統とも担当を起動する) */
         int b;
         for (b = 0; b < 2; b++) { owners[b].pid = -1; owners[b].sock = -1; owners[b].inflight = 0; owners[b].dbuf = 0; owners[b].dlen = 0; }
@@ -2158,10 +2242,15 @@ static int listen_port(unsigned long port) {
         owner_start(0); owner_start(1);
     }
     for (;;) {
-        long c, pid;
+        long c, pid; int h264 = h264_port ? 0 : h264_mode;		/* この接続を H.264 で返すか */
         char pre_req[1024]; long pre_n = -1;
         if (dual_mode && sg_regen_flag) { sg_regen_flag = 0; sg_check(); }
-        c = sys3(4168, ls, 0, 0);
+        if (lh >= 0) {
+            unsigned long pf[4];
+            pf[0] = (unsigned long)ls; pf[1] = 1; pf[2] = (unsigned long)lh; pf[3] = 1;	/* POLLIN */
+            c = sys3(SYS_poll, (long)pf, 2, -1);
+            if (c > 0) { h264 = (pf[3] >> 16) ? 1 : 0; c = sys3(4168, h264 ? lh : ls, 0, 0); }
+        } else c = sys3(4168, ls, 0, 0);
         if (parent_term) {		/* 終了要求: 両担当へ SIGTERM を伝達し、両担当の終了を待ってから終わる (設計書 4.8) */
             int w, b, any;
             for (b = 0; b < 2; b++) if (owners[b].pid > 0) sys3(SYS_kill, owners[b].pid, SIGTERM_, 0);
@@ -2181,6 +2270,7 @@ static int listen_port(unsigned long port) {
                 sys3(SYS_close, sg_fd, 0, 0); sg_fd = -1; sg_h0 = sg_h1 = 0;
             }
             sys3(SYS_close, ls, 0, 0);
+            if (lh >= 0) sys3(SYS_close, lh, 0, 0);
             err("nasne-recpt1: terminated\n");
             return 0;
         }
@@ -2199,7 +2289,7 @@ static int listen_port(unsigned long port) {
                 pre_req[n] = 0; pre_n = n;
             }
             sg_check();		/* 試作: 要求を担当へ渡す前に、共有の GENERIC を点検する */
-            rt = route_to_owner(c, pre_req);
+            rt = route_to_owner(c, pre_req, h264);
             if (rt > 0) { sys3(SYS_close, c, 0, 0); continue; }
             if (rt < 0) {		/* U8: 担当の在庫上限。親が 503 を返して閉じる */
                 http_status(c, "HTTP/1.0 503 Service Unavailable", "tuner busy\n");
@@ -2210,6 +2300,7 @@ static int listen_port(unsigned long port) {
         if (pid == 0) {
             char req[1024]; long n; unsigned long ch = 0, sid = 0, sec = 0; char *p;
             sys3(SYS_close, ls, 0, 0);
+            if (lh >= 0) sys3(SYS_close, lh, 0, 0);
             if (pre_n >= 0) { long k; for (k = 0; k < pre_n; k++) req[k] = pre_req[k]; req[pre_n] = 0; n = pre_n; }
             else {
                 n = sys3(SYS_read, c, (long)req, sizeof(req) - 1);
@@ -2254,7 +2345,7 @@ static int listen_port(unsigned long port) {
                     http_status(c, "HTTP/1.0 400 Bad Request", "channel must be UHF 13-62 (e.g. 31), BS<odd 1-23>[_<slot>] (e.g. BS15_0 or BS1), or CS<even 2-24> (e.g. CS2). Mirakurun BS channel names 101-256 are not supported: scan with useSubCh=1 (BS01_0 style). Add ?sid=0x<serviceId>.\n");
                     sys3(SYS_exit, 0, 0, 0);
                 }
-                si_only = siv;
+                si_only = siv; h264_mode = h264;
                 set_sig(SIGINT_); set_sig(SIGTERM_); set_sig(SIGPIPE_);
                 session(is_sat, freq_val, ts_id, sid2, dur, (int)c, 1);
                 sys3(SYS_close, c, 0, 0);
@@ -2329,6 +2420,13 @@ int main_c(long *sp) {
         else if (streq(a, "-vv")) { verbose = 1; logv = 1; }      /* 行程の節目のログ(待ち受けと同じもの)を標準エラーへ出す。不具合の調査・報告用 */
         else if (streq(a, "--no-supervise")) no_sup = 1;      /* 見張り役を置かず、従来どおり 1 プロセスで動く(SIGKILL への耐性は無くなる。比較・調査用) */
         else if (streq(a, "--h264")) h264_mode = 1;          /* 映像を H.264 にして出す(本体の専用回路で変換)。ワンセグは元から H.264 なので変わらない */
+        else if (streq(a, "--cors")) cors = 1;               /* HTTP の応答に Access-Control-Allow-Origin: * を足す */
+        else if (streq(a, "--h264-progressive")) h264_mode = h264_prog = 1;
+        else if (streq(a, "--h264-listen") && ai + 1 < argc) h264_port = parse_dec(argv[++ai]);	/* --listen と一緒に使う */
+        else if (streq(a, "--h264-bitrate") && ai + 1 < argc) {
+            h264_mode = 1; h264_bps = parse_dec(argv[++ai]);
+            if (h264_bps < 1000000 || h264_bps > 10000000) { err("--h264-bitrate は 1000000〜10000000 で指定してください\n"); return 2; }
+        }
         else if (streq(a, "--bs-power")) bs_power = 1;       /* 衛星の初期化でアンテナ給電(約15V)を入れる。CATV・ブースターには使わない。既定は OFF */
         else if (streq(a, "--dual-tuner")) dual_mode = 1;       /* 地デジと衛星を同時に使う(試験的)。既定は従来どおり1系統 */
         else if (streq(a, "--device") || streq(a, "--lnb") || streq(a, "--udp") || streq(a, "--port") || streq(a, "--http")) ai++;
@@ -2340,7 +2438,7 @@ int main_c(long *sp) {
     set_sig(SIGINT_); set_sig(SIGTERM_); set_sig(SIGPIPE_);
     cli_wait = 1;
     if (do_scan) return scan(1, do_scan == 2 ? 1 : do_scan == 3 ? 2 : 0);
-    if (npos < 3 - (freq_hz ? 1 : 0)) { err("usage: nasne-recpt1 [--sid N] [--tsid N] [-v] [--dual-tuner] [--h264] <ch 13-62 | BS1-BS23(奇数。BS15_0 のようにスロット付きも可) | CS2-CS24(偶数) | --freq MHz> <秒数|-> <出力|->\n       nasne-recpt1 --scan [--scan-sat | --scan-all] | --listen <port>\n"); return 2; }
+    if (npos < 3 - (freq_hz ? 1 : 0)) { err("usage: nasne-recpt1 [--sid N] [--tsid N] [-v] [--dual-tuner] [--h264 | --h264-progressive] [--h264-bitrate BPS] <ch 13-62 | BS1-BS23(奇数。BS15_0 のようにスロット付きも可) | CS2-CS24(偶数) | --freq MHz> <秒数|-> <出力|->\n       nasne-recpt1 --scan [--scan-sat | --scan-all] | --listen <port> [--h264-listen <port>] [--cors]\n"); return 2; }
     {
         const char *chs, *secs, *dst;
         int is_sat = 0; unsigned long freq_val = 0, parsed_tsid = 0;

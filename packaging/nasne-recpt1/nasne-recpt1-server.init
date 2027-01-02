@@ -22,6 +22,15 @@ OPTS=""; [ "$NASNE_RECPT1_DUAL" = 1 ] && OPTS="--dual-tuner"
 [ "$NASNE_RECPT1_BS_POWER" = 1 ] && OPTS="$OPTS --bs-power"
 # 映像を H.264 にして配信する(本体の専用回路で変換。目標約 8Mbps)には、NASNE_RECPT1_H264=1 と書いて restart
 [ "$NASNE_RECPT1_H264" = 1 ] && OPTS="$OPTS --h264"
+# MPEG-2(上のポート)と H.264 を別のポートで同時に出すには、NASNE_RECPT1_H264_PORT=8303 のように書いて restart
+[ -n "$NASNE_RECPT1_H264_PORT" ] && OPTS="$OPTS --h264-listen $NASNE_RECPT1_H264_PORT"
+# H.264 の調整(H.264 を使う設定のときだけ効く): NASNE_RECPT1_H264_PROGRESSIVE=1、NASNE_RECPT1_H264_BITRATE=1000000〜10000000
+if [ "$NASNE_RECPT1_H264" = 1 ] || [ -n "$NASNE_RECPT1_H264_PORT" ]; then
+  [ "$NASNE_RECPT1_H264_PROGRESSIVE" = 1 ] && OPTS="$OPTS --h264-progressive"
+  [ -n "$NASNE_RECPT1_H264_BITRATE" ] && OPTS="$OPTS --h264-bitrate $NASNE_RECPT1_H264_BITRATE"
+fi
+# 別のポートのページ(ブラウザーの JavaScript)から直接読ませるには、NASNE_RECPT1_CORS=1 と書いて restart
+[ "$NASNE_RECPT1_CORS" = 1 ] && OPTS="$OPTS --cors"
 PIDFILE=/var/run/nasne-recpt1-server.pid
 case "$1" in
   start)

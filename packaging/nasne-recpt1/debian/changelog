@@ -1,3 +1,14 @@
+nasne-recpt1 (1.7.1) nasne-bookworm; urgency=medium
+
+  * Only one H.264 encode runs at a time: a second one is refused with 503.
+    Opening two (with --dual-tuner) stopped the encoder firmware until reboot.
+  * New --h264-listen <port> (MPEG-2 and H.264 on separate ports),
+    --h264-progressive and --h264-bitrate. Contributed by yohaku-build (#33).
+  * New --cors (NASNE_RECPT1_CORS=1) adds Access-Control-Allow-Origin: * to
+    HTTP responses, requested by okura1234 (#33). Off by default.
+
+ -- Nasnebian Project <markun@apt.markun.f5.si>  Sat, 02 Jan 2027 12:00:00 +0900
+
 nasne-recpt1 (1.7.0) nasne-bookworm; urgency=medium
 
   * New option --h264: output the video as H.264 (target about 8 Mbps) using the
